@@ -6,7 +6,7 @@ enum StatusBarRenderer {
 
     enum Layout {
         static let height: CGFloat = 24
-        static let padding: CGFloat = 6
+        static let padding: CGFloat = 4
         static let gap: CGFloat = 7
 
         static let cpuText: CGFloat = 54
@@ -14,7 +14,7 @@ enum StatusBarRenderer {
         static let cpuCores: CGFloat = 48
         static let memoryText: CGFloat = 56
         static let memorySparkline: CGFloat = 40
-        static let network: CGFloat = 74
+        static let network: CGFloat = 68
         static let fallback: CGFloat = 28
     }
 
@@ -288,13 +288,15 @@ enum StatusBarRenderer {
 
         let arrowSize = (arrow as NSString).size(withAttributes: arrowAttributes)
         let valueSize = (value as NSString).size(withAttributes: valueAttributes)
+        let groupWidth = arrowSize.width + 2 + valueSize.width
+        let startX = rect.maxX - groupWidth
 
         (arrow as NSString).draw(
-            at: NSPoint(x: rect.minX, y: centerY - arrowSize.height / 2),
+            at: NSPoint(x: startX, y: centerY - arrowSize.height / 2),
             withAttributes: arrowAttributes
         )
         (value as NSString).draw(
-            at: NSPoint(x: rect.minX + 10, y: centerY - valueSize.height / 2),
+            at: NSPoint(x: startX + arrowSize.width + 2, y: centerY - valueSize.height / 2),
             withAttributes: valueAttributes
         )
     }

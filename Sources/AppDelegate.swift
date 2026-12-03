@@ -156,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         button.image = image
         button.title = ""
         button.imagePosition = .imageOnly
+
     }
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {

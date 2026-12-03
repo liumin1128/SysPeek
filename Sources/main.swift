@@ -132,16 +132,20 @@ private func renderSettings(
     print("设置页预览已写入  \(path)  (\(Int(size.width))×\(Int(size.height)) @2x)")
 }
 
-private func renderStatusStrip(_ data: PreviewData, to path: String) throws {
+private func renderStatusStrip(
+    _ data: PreviewData,
+    components: StatusComponents,
+    to path: String
+) throws {
     let status = StatusBarRenderer.image(
-        components: .standard,
+        components: components,
         snapshot: data.snapshot,
         cpuHistory: data.cpuHistory,
         memoryHistory: data.memoryHistory,
         ink: .white,
         template: false
     )
-    let width = max(420, status.size.width + 60)
+    let width = max(320, status.size.width + 60)
     let height: CGFloat = 40
     let scale: CGFloat = 2
 
@@ -221,7 +225,10 @@ if previewFlags.contains(where: { arguments.contains($0) }) {
             try renderSettings(data, to: arguments[index + 1], appearance: appearance, components: components)
         }
         if let index = arguments.firstIndex(of: "--render-status"), index + 1 < arguments.count {
-            try renderStatusStrip(data, to: arguments[index + 1])
+            let statusComponents = arguments.contains("--current")
+                ? Preferences.statusComponents
+                : StatusComponents.standard
+            try renderStatusStrip(data, components: statusComponents, to: arguments[index + 1])
         }
     } catch {
         print("预览写入失败: \(error)")

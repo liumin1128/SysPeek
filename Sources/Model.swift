@@ -1,0 +1,172 @@
+import Foundation
+
+// MARK: - 菜单栏显示模式
+
+enum DisplayMode: String, CaseIterable {
+    case graph
+    case text
+    case icon
+
+    var title: String {
+        switch self {
+        case .graph: return "迷你图表"
+        case .text: return "百分比"
+        case .icon: return "仅图标"
+        }
+    }
+}
+
+// MARK: - 数据模型
+
+struct ProcessStat: Equatable {
+    let pid: pid_t
+    let name: String
+    /// 单核口径的 CPU 占用，多线程进程可能超过 100%
+    let cpu: Double
+    /// 物理内存足迹（phys_footprint），单位 byte
+    let memory: UInt64
+}
+
+struct MemoryStats {
+    var total: UInt64 = 0
+    /// App 内存（anonymous / internal，扣除可回收部分）
+    var app: UInt64 = 0
+    /// 联动内存（wired，不可换出）
+    var wired: UInt64 = 0
+    /// 压缩内存
+    var compressed: UInt64 = 0
+    /// 文件缓存（可回收）
+    var cached: UInt64 = 0
+    var swapUsed: UInt64 = 0
+    var swapTotal: UInt64 = 0
+
+    var used: UInt64 { app &+ wired &+ compressed }
+    var usage: Double {
+        guard total > 0 else { return 0 }
+        return min(1, max(0, Double(used) / Double(total)))
+    }
+    var free: UInt64 {
+        total > used + cached ? total - used - cached : 0
+    }
+}
+
+struct DiskStats {
+    var total: UInt64 = 0
+    var free: UInt64 = 0
+
+    var used: UInt64 { total > free ? total - free : 0 }
+    var usage: Double {
+        guard total > 0 else { return 0 }
+        return min(1, max(0, Double(used) / Double(total)))
+    }
+}
+
+struct NetworkStats {
+    /// 每秒下行字节
+    var down: Double = 0
+    /// 每秒上行字节
+    var up: Double = 0
+}
+
+struct Snapshot {
+    var date = Date()
+    /// 整机 CPU 占用 0...1
+    var cpu: Double = 0
+    /// 用户态 / 系统态占比 0...1
+    var cpuUser: Double = 0
+    var cpuSystem: Double = 0
+    var perCore: [Double] = []
+    var coreCount: Int = 0
+    var load: [Double] = [0, 0, 0]
+    var memory = MemoryStats()
+    var disk = DiskStats()
+    var network = NetworkStats()
+    var uptime: TimeInterval = 0
+    var processCount: Int = 0
+    var topCPU: [ProcessStat] = []
+    var topMemory: [ProcessStat] = []
+}
+
+// MARK: - 显示格式化
+
+enum Fmt {
+    static func percent(_ fraction: Double) -> String {
+        "\(Int((max(0, fraction) * 100).rounded()))%"
+    }
+
+    /// 菜单栏专用：固定 3 位，避免数字位数变化导致图标宽度抖动
+    static func menuPercent(_ fraction: Double) -> String {
+        String(format: "%3d%%", Int((max(0, fraction) * 100).rounded()))
+    }
+
+    static func bytes(_ value: UInt64) -> String {
+        let v = Double(value)
+        if v >= 1_099_511_627_776 {          // >= 1 TB
+            return String(format: "%.1f TB", v / 1_099_511_627_776)
+        }
+        if v >= 1_073_741_824 {              // >= 1 GB
+            let gb = v / 1_073_741_824
+            return gb >= 100 ? String(format: "%.0f GB", gb) : String(format: "%.1f GB", gb)
+        }
+        if v >= 1_048_576 {
+            return String(format: "%.0f MB", v / 1_048_576)
+        }
+        if v >= 1024 {
+            return String(format: "%.0f KB", v / 1024)
+        }
+        return String(format: "%.0f B", v)
+    }
+
+    /// 磁盘容量遵循 macOS 的十进制习惯（1 GB = 1,000,000,000 B）
+    static func diskBytes(_ value: UInt64) -> String {
+        let v = Double(value)
+        if v >= 1_000_000_000_000 {
+            return String(format: "%.1f TB", v / 1_000_000_000_000)
+        }
+        if v >= 1_000_000_000 {
+            let gb = v / 1_000_000_000
+            return gb >= 100 ? String(format: "%.0f GB", gb) : String(format: "%.1f GB", gb)
+        }
+        if v >= 1_000_000 {
+            return String(format: "%.0f MB", v / 1_000_000)
+        }
+        return String(format: "%.0f KB", v / 1_000)
+    }
+
+    static func rate(_ bytesPerSecond: Double) -> String {
+        let v = max(0, bytesPerSecond)
+        if v >= 1_000_000_000 {
+            return String(format: "%.1f GB/s", v / 1_000_000_000)
+        }
+        if v >= 1_000_000 {
+            return String(format: "%.1f MB/s", v / 1_000_000)
+        }
+        if v >= 1_000 {
+            return String(format: "%.0f KB/s", v / 1_000)
+        }
+        return String(format: "%.0f B/s", v)
+    }
+
+    static func load(_ values: [Double]) -> String {
+        let v = values.count >= 3 ? values : values + Array(repeating: 0, count: max(0, 3 - values.count))
+        return String(format: "%.2f / %.2f / %.2f", v[0], v[1], v[2])
+    }
+
+    static func uptime(_ interval: TimeInterval) -> String {
+        let total = Int(max(0, interval))
+        let days = total / 86_400
+        let hours = (total % 86_400) / 3_600
+        let minutes = (total % 3_600) / 60
+        if days > 0 {
+            return hours > 0 ? "\(days) 天 \(hours) 小时" : "\(days) 天"
+        }
+        if hours > 0 {
+            return minutes > 0 ? "\(hours) 小时 \(minutes) 分" : "\(hours) 小时"
+        }
+        return max(1, minutes) == 1 ? "1 分钟" : "\(max(1, minutes)) 分钟"
+    }
+
+    static func clampPercent(_ value: Double) -> Double {
+        min(1, max(0, value))
+    }
+}

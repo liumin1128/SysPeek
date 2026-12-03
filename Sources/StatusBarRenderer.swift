@@ -5,17 +5,17 @@ import AppKit
 enum StatusBarRenderer {
 
     enum Layout {
-        static let height: CGFloat = 18
-        static let padding: CGFloat = 5
-        static let gap: CGFloat = 5
+        static let height: CGFloat = 22
+        static let padding: CGFloat = 6
+        static let gap: CGFloat = 7
 
-        static let cpuText: CGFloat = 46
-        static let cpuSparkline: CGFloat = 34
-        static let cpuCores: CGFloat = 44
-        static let memoryText: CGFloat = 48
-        static let memorySparkline: CGFloat = 34
-        static let network: CGFloat = 58
-        static let fallback: CGFloat = 24
+        static let cpuText: CGFloat = 54
+        static let cpuSparkline: CGFloat = 40
+        static let cpuCores: CGFloat = 48
+        static let memoryText: CGFloat = 56
+        static let memorySparkline: CGFloat = 40
+        static let network: CGFloat = 70
+        static let fallback: CGFloat = 28
     }
 
     private static func width(of kind: StatusComponentKind) -> CGFloat {
@@ -142,8 +142,8 @@ enum StatusBarRenderer {
     }
 
     private static func drawMetric(label: String, value: String, in rect: NSRect, ink: NSColor) {
-        let labelFont = NSFont.systemFont(ofSize: 6.5, weight: .semibold)
-        let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
+        let labelFont = NSFont.systemFont(ofSize: 7.5, weight: .semibold)
+        let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
         let labelAttributes: [NSAttributedString.Key: Any] = [
             .font: labelFont,
             .foregroundColor: ink.withAlphaComponent(0.62),
@@ -212,7 +212,7 @@ enum StatusBarRenderer {
         let line = NSBezierPath()
         line.move(to: points[0])
         for point in points.dropFirst() { line.line(to: point) }
-        line.lineWidth = 1.2
+        line.lineWidth = 1.35
         line.lineJoinStyle = .round
         line.lineCapStyle = .round
         ink.withAlphaComponent(0.94).setStroke()
@@ -252,8 +252,8 @@ enum StatusBarRenderer {
     private static func drawNetwork(_ stats: NetworkStats?, in rect: NSRect, ink: NSColor) {
         let up = stats.map { Fmt.compactRate($0.up) } ?? "—"
         let down = stats.map { Fmt.compactRate($0.down) } ?? "—"
-        drawNetworkRow(arrow: "↑", value: up, centerY: rect.maxY - 4.6, rect: rect, ink: ink, alpha: 0.82)
-        drawNetworkRow(arrow: "↓", value: down, centerY: rect.minY + 4.6, rect: rect, ink: ink, alpha: 0.96)
+        drawNetworkRow(arrow: "↑", value: up, centerY: rect.maxY - 5.7, rect: rect, ink: ink, alpha: 0.82)
+        drawNetworkRow(arrow: "↓", value: down, centerY: rect.minY + 5.7, rect: rect, ink: ink, alpha: 0.96)
     }
 
     private static func drawNetworkRow(
@@ -264,8 +264,8 @@ enum StatusBarRenderer {
         ink: NSColor,
         alpha: CGFloat
     ) {
-        let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 7, weight: .medium)
-        let arrowFont = NSFont.systemFont(ofSize: 7, weight: .semibold)
+        let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .medium)
+        let arrowFont = NSFont.systemFont(ofSize: 8.5, weight: .semibold)
         let valueAttributes: [NSAttributedString.Key: Any] = [
             .font: valueFont,
             .foregroundColor: ink.withAlphaComponent(alpha),
@@ -283,7 +283,7 @@ enum StatusBarRenderer {
             withAttributes: arrowAttributes
         )
         (value as NSString).draw(
-            at: NSPoint(x: rect.minX + 8, y: centerY - valueSize.height / 2),
+            at: NSPoint(x: rect.minX + 10, y: centerY - valueSize.height / 2),
             withAttributes: valueAttributes
         )
     }

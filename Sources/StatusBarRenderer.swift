@@ -14,7 +14,7 @@ enum StatusBarRenderer {
         static let cpuCores: CGFloat = 48
         static let memoryText: CGFloat = 56
         static let memorySparkline: CGFloat = 40
-        static let network: CGFloat = 68
+        static let network: CGFloat = 50
         static let fallback: CGFloat = 28
     }
 
@@ -263,12 +263,12 @@ enum StatusBarRenderer {
     private static func drawNetwork(_ stats: NetworkStats?, in rect: NSRect, ink: NSColor) {
         let up = stats.map { Fmt.compactRate($0.up) } ?? "—"
         let down = stats.map { Fmt.compactRate($0.down) } ?? "—"
-        drawNetworkRow(arrow: "↑", value: up, centerY: rect.maxY - 6.2, rect: rect, ink: ink, alpha: 0.82)
-        drawNetworkRow(arrow: "↓", value: down, centerY: rect.minY + 6.2, rect: rect, ink: ink, alpha: 0.96)
+        drawNetworkRow(arrowUp: true, value: up, centerY: rect.maxY - 6.2, rect: rect, ink: ink, alpha: 0.82)
+        drawNetworkRow(arrowUp: false, value: down, centerY: rect.minY + 6.2, rect: rect, ink: ink, alpha: 0.96)
     }
 
     private static func drawNetworkRow(
-        arrow: String,
+        arrowUp: Bool,
         value: String,
         centerY: CGFloat,
         rect: NSRect,
@@ -276,27 +276,43 @@ enum StatusBarRenderer {
         alpha: CGFloat
     ) {
         let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .bold)
-        let arrowFont = NSFont.systemFont(ofSize: 9, weight: .bold)
         let valueAttributes: [NSAttributedString.Key: Any] = [
             .font: valueFont,
             .foregroundColor: ink.withAlphaComponent(alpha),
         ]
-        let arrowAttributes: [NSAttributedString.Key: Any] = [
-            .font: arrowFont,
-            .foregroundColor: ink.withAlphaComponent(0.58),
-        ]
 
-        let arrowSize = (arrow as NSString).size(withAttributes: arrowAttributes)
+        // 自绘粗箭头，比 Unicode ↑/↓ 在小尺寸下更清楚
+        let arrowColor = ink.withAlphaComponent(0.92)
+        let arrowX = rect.minX + 3.5
+        let halfHeight: CGFloat = 4.2
+        let stemTop = arrowUp ? centerY + halfHeight - 1 : centerY + halfHeight
+        let stemBottom = arrowUp ? centerY - halfHeight : centerY - halfHeight + 1
+
+        let stem = NSBezierPath()
+        stem.move(to: NSPoint(x: arrowX, y: stemBottom))
+        stem.line(to: NSPoint(x: arrowX, y: stemTop))
+        stem.lineWidth = 1.8
+        stem.lineCapStyle = .round
+        arrowColor.setStroke()
+        stem.stroke()
+
+        let head = NSBezierPath()
+        if arrowUp {
+            head.move(to: NSPoint(x: arrowX, y: centerY + halfHeight))
+            head.line(to: NSPoint(x: arrowX - 3, y: centerY + halfHeight - 4))
+            head.line(to: NSPoint(x: arrowX + 3, y: centerY + halfHeight - 4))
+        } else {
+            head.move(to: NSPoint(x: arrowX, y: centerY - halfHeight))
+            head.line(to: NSPoint(x: arrowX - 3, y: centerY - halfHeight + 4))
+            head.line(to: NSPoint(x: arrowX + 3, y: centerY - halfHeight + 4))
+        }
+        head.close()
+        arrowColor.setFill()
+        head.fill()
+
         let valueSize = (value as NSString).size(withAttributes: valueAttributes)
-        let groupWidth = arrowSize.width + 2 + valueSize.width
-        let startX = rect.maxX - groupWidth
-
-        (arrow as NSString).draw(
-            at: NSPoint(x: startX, y: centerY - arrowSize.height / 2),
-            withAttributes: arrowAttributes
-        )
         (value as NSString).draw(
-            at: NSPoint(x: startX + arrowSize.width + 2, y: centerY - valueSize.height / 2),
+            at: NSPoint(x: rect.minX + 8, y: centerY - valueSize.height / 2),
             withAttributes: valueAttributes
         )
     }

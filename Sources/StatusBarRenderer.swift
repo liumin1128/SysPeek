@@ -5,7 +5,7 @@ import AppKit
 enum StatusBarRenderer {
 
     enum Layout {
-        static let height: CGFloat = 22
+        static let height: CGFloat = 24
         static let padding: CGFloat = 6
         static let gap: CGFloat = 7
 
@@ -263,8 +263,8 @@ enum StatusBarRenderer {
     private static func drawNetwork(_ stats: NetworkStats?, in rect: NSRect, ink: NSColor) {
         let up = stats.map { Fmt.compactRate($0.up) } ?? "—"
         let down = stats.map { Fmt.compactRate($0.down) } ?? "—"
-        drawNetworkRow(arrow: "↑", value: up, centerY: rect.maxY - 5.6, rect: rect, ink: ink, alpha: 0.82)
-        drawNetworkRow(arrow: "↓", value: down, centerY: rect.minY + 5.6, rect: rect, ink: ink, alpha: 0.96)
+        drawNetworkRow(arrow: "↑", value: up, centerY: rect.maxY - 6.2, rect: rect, ink: ink, alpha: 0.82)
+        drawNetworkRow(arrow: "↓", value: down, centerY: rect.minY + 6.2, rect: rect, ink: ink, alpha: 0.96)
     }
 
     private static func drawNetworkRow(

@@ -4,7 +4,7 @@
 
 一个常驻 macOS 状态栏的轻量实时系统监控 App。纯原生 **Swift + AppKit**，无第三方依赖。
 
-当前版本 **1.4.6**：状态栏组件改为「显示区 / 备选区」拖拽管理，可添加、移除、任意排序，并继续保持固定宽度。
+当前版本 **1.4.7**：状态栏组件改为「显示区 / 备选区」拖拽管理，可添加、移除、任意排序，并继续保持固定宽度。
 
 ![状态栏示意](docs/status-preview.png)
 
@@ -26,7 +26,7 @@ macOS 的公开 API 足以完成全部需求，不需要 root、辅助功能、�
 
 实测环境：**macOS 27.2.1 (26B131) / Apple M5 Pro / 48 GB**，编译目标 macOS 13+。
 
-- App 体积 **约 690 KB**，零第三方依赖
+- App 体积 **约 684 KB**，零第三方依赖
 - 全部组件关闭、面板关闭：**约 0.10% CPU**（定时器直接停止）
 - 全部组件开启、面板关闭：**约 1.18% CPU**、RSS 77 MB
 - 全部组件开启、面板打开：**约 1.38% CPU**、RSS 102 MB
@@ -171,6 +171,9 @@ build/SysPeek.app/Contents/MacOS/SysPeek --render-settings docs/raw/settings-dar
 
 # 渲染状态栏示意条
 build/SysPeek.app/Contents/MacOS/SysPeek --render-status docs/raw/status.png
+
+# 按当前保存的组件顺序渲染示意条（调试）
+build/SysPeek.app/Contents/MacOS/SysPeek --render-status docs/raw/status-current.png --current
 ```
 
 ## 性能
@@ -258,6 +261,10 @@ Main thread
 - 多套状态栏布局预设
 - 通用二进制与 Sparkle 更新
 - Developer ID 签名 / 公证
+
+## Changelog
+
+版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## License
 

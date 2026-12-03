@@ -210,9 +210,6 @@ enum Fmt {
         if v >= 1_000_000 {
             return String(format: "%.1fM/s", v / 1_000_000)
         }
-        if v >= 100_000 {
-            return String(format: "%.0fK/s", v / 1_000)
-        }
         if v >= 1_000 {
             return String(format: "%.0fK/s", v / 1_000)
         }

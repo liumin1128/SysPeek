@@ -113,7 +113,7 @@ final class ComponentBoardView: NSView {
         availableZone.setItems(StatusComponentKind.allCases.filter { !active.contains($0) })
     }
 
-    func handleDrop(
+    private func handleDrop(
         _ kind: StatusComponentKind,
         source: ComponentZoneKind,
         target: ComponentZoneKind,

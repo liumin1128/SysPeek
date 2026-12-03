@@ -121,6 +121,7 @@ final class PanelViewController: NSViewController {
 
         let content = vStack([titleRow, cpuSpark, coreBars, loadRow, topClickable, cpuTopList], spacing: 7)
         topClickable.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        cpuTopList.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
         return content
     }
 
@@ -160,6 +161,7 @@ final class PanelViewController: NSViewController {
 
         let content = vStack([titleRow, memBar, grid, swapRow, topClickable, memTopList], spacing: 8)
         topClickable.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        memTopList.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
         return content
     }
 
@@ -204,10 +206,10 @@ final class PanelViewController: NSViewController {
         views.append(divider)
 
         for _ in 0..<5 {
-            let rank = makeLabel("", size: 9, color: .tertiaryLabelColor, mono: true)
-            rank.widthAnchor.constraint(equalToConstant: 12).isActive = true
+            let rank = makeLabel("", size: 9.5, color: .tertiaryLabelColor, mono: true)
+            rank.widthAnchor.constraint(equalToConstant: 14).isActive = true
 
-            let name = makeLabel("—", size: 10, color: .labelColor)
+            let name = makeLabel("—", size: 10, color: .secondaryLabelColor)
             let value = makeLabel("—", size: 10, color: .secondaryLabelColor, mono: true)
             value.alignment = .right
             value.widthAnchor.constraint(equalToConstant: isMemory ? 50 : 44).isActive = true

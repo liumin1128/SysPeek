@@ -158,7 +158,8 @@ final class SettingsViewController: NSViewController {
         }
         board.setComponents(components)
 
-        return vStack([titleRow, board], spacing: 8)
+        let note = makeLabel("组件卡片用静态示例数据绘制；顶部预览为实时状态", size: 9, color: .tertiaryLabelColor)
+        return vStack([titleRow, board, note], spacing: 6)
     }
 
     private func makeIntervalSection() -> NSView {

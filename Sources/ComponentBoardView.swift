@@ -10,14 +10,50 @@ enum ComponentZoneKind: String {
 }
 
 private enum BoardMetrics {
-    static let zoneHeight: CGFloat = 96
+    static let zoneHeight: CGFloat = 120
     static let zoneGap: CGFloat = 10
-    static let boardHeight: CGFloat = 202
+    static let boardHeight: CGFloat = 250
     static let columns = 3
-    static let chipHeight: CGFloat = 28
-    static let chipGap: CGFloat = 6
-    static let chipTop: CGFloat = 30
+    static let cardHeight: CGFloat = 40
+    static let cardGap: CGFloat = 5
+    static let cardTop: CGFloat = 28
     static let sidePadding: CGFloat = 8
+    static let previewHeight: CGFloat = 24
+}
+
+/// 设置页里的静态示例数据。拖拽卡片使用它绘制，避免设置页额外调用系统 API。
+private enum ComponentPreviewData {
+    static let snapshot: Snapshot = {
+        var snapshot = Snapshot()
+        snapshot.cpu = 0.13
+        snapshot.cpuUser = 0.08
+        snapshot.cpuSystem = 0.05
+        snapshot.perCore = [
+            0.04, 0.03, 0.02, 0.08, 0.05,
+            0.18, 0.24, 0.37, 0.29, 0.20,
+            0.16, 0.11, 0.07, 0.05, 0.03,
+        ]
+        snapshot.coreCount = snapshot.perCore.count
+
+        var memory = MemoryStats(total: 51_539_607_552)
+        memory.app = 18 * 1_073_741_824
+        memory.wired = 3_700_000_000
+        memory.compressed = 900_000_000
+        memory.cached = 12_300_000_000
+        snapshot.memory = memory
+        snapshot.network = NetworkStats(down: 7_000, up: 38_000)
+        return snapshot
+    }()
+
+    static let cpuHistory: [Double] = (0..<30).map { index in
+        let t = Double(index) / 29
+        return 0.13 + sin(t * Double.pi * 3.2) * 0.045 + sin(t * Double.pi * 7.1) * 0.015
+    }
+
+    static let memoryHistory: [Double] = (0..<30).map { index in
+        let t = Double(index) / 29
+        return 0.09 + sin(t * Double.pi * 2.6) * 0.012
+    }
 }
 
 /// 两个拖放区：显示区 / 备选区。
@@ -108,7 +144,7 @@ final class ComponentBoardView: NSView {
         guard updated != components else { return false }
         components = updated
 
-        // 等拖拽会话结束再重建 chip，避免在 performDragOperation 中移除拖拽源
+        // 等拖拽会话结束再重建卡片，避免在 performDragOperation 中移除拖拽源
         DispatchQueue.main.async { [weak self] in
             self?.rebuildZones()
         }
@@ -129,8 +165,8 @@ final class ComponentZoneView: NSView {
     private let emptyLabel: NSTextField
 
     private var items: [StatusComponentKind] = []
-    private var chips: [ComponentChipView] = []
-    private var chipFrames: [NSRect] = []
+    private var cards: [ComponentPreviewCardView] = []
+    private var cardFrames: [NSRect] = []
     private var dropIndex: Int?
     private var isDropTarget = false
 
@@ -173,11 +209,11 @@ final class ComponentZoneView: NSView {
         self.items = items
         isDropTarget = false
         dropIndex = nil
-        chips.forEach { $0.removeFromSuperview() }
-        chips = items.map { kind in
-            let chip = ComponentChipView(kind: kind, zone: zone)
-            addSubview(chip)
-            return chip
+        cards.forEach { $0.removeFromSuperview() }
+        cards = items.map { kind in
+            let card = ComponentPreviewCardView(kind: kind, zone: zone)
+            addSubview(card)
+            return card
         }
         emptyLabel.isHidden = !items.isEmpty
         needsLayout = true
@@ -188,30 +224,35 @@ final class ComponentZoneView: NSView {
         super.layout()
 
         titleLabel.frame = NSRect(x: 10, y: 6, width: 110, height: 14)
-        hintLabel.frame = NSRect(x: max(10, bounds.width - 210), y: 7, width: 200, height: 13)
+        hintLabel.frame = NSRect(x: max(10, bounds.width - 220), y: 7, width: 210, height: 13)
 
         let contentRect = NSRect(
             x: BoardMetrics.sidePadding,
-            y: BoardMetrics.chipTop,
+            y: BoardMetrics.cardTop,
             width: bounds.width - BoardMetrics.sidePadding * 2,
-            height: 58
+            height: 85
         )
-        emptyLabel.frame = NSRect(x: contentRect.minX, y: contentRect.midY - 8, width: contentRect.width, height: 16)
+        emptyLabel.frame = NSRect(
+            x: contentRect.minX,
+            y: contentRect.midY - 8,
+            width: contentRect.width,
+            height: 16
+        )
 
-        let chipWidth = (contentRect.width - BoardMetrics.chipGap * CGFloat(BoardMetrics.columns - 1))
+        let cardWidth = (contentRect.width - BoardMetrics.cardGap * CGFloat(BoardMetrics.columns - 1))
             / CGFloat(BoardMetrics.columns)
-        chipFrames = []
-        for (index, chip) in chips.enumerated() {
+        cardFrames = []
+        for (index, card) in cards.enumerated() {
             let row = index / BoardMetrics.columns
             let column = index % BoardMetrics.columns
             let frame = NSRect(
-                x: contentRect.minX + CGFloat(column) * (chipWidth + BoardMetrics.chipGap),
-                y: BoardMetrics.chipTop + CGFloat(row) * (BoardMetrics.chipHeight + BoardMetrics.chipGap),
-                width: chipWidth,
-                height: BoardMetrics.chipHeight
+                x: contentRect.minX + CGFloat(column) * (cardWidth + BoardMetrics.cardGap),
+                y: BoardMetrics.cardTop + CGFloat(row) * (BoardMetrics.cardHeight + BoardMetrics.cardGap),
+                width: cardWidth,
+                height: BoardMetrics.cardHeight
             )
-            chip.frame = frame
-            chipFrames.append(frame)
+            card.frame = frame
+            cardFrames.append(frame)
         }
     }
 
@@ -233,9 +274,9 @@ final class ComponentZoneView: NSView {
             let placeholder = NSBezierPath(
                 roundedRect: NSRect(
                     x: BoardMetrics.sidePadding,
-                    y: BoardMetrics.chipTop,
+                    y: BoardMetrics.cardTop,
                     width: bounds.width - BoardMetrics.sidePadding * 2,
-                    height: 58
+                    height: 85
                 ),
                 xRadius: 8,
                 yRadius: 8
@@ -249,14 +290,14 @@ final class ComponentZoneView: NSView {
 
         if isDropTarget, zone == .active, let index = dropIndex {
             let rect: NSRect
-            if chipFrames.isEmpty {
-                rect = NSRect(x: BoardMetrics.sidePadding, y: BoardMetrics.chipTop, width: 2, height: BoardMetrics.chipHeight)
-            } else if index < chipFrames.count {
-                let frame = chipFrames[index]
-                rect = NSRect(x: frame.minX - 3, y: frame.minY + 2, width: 2, height: frame.height - 4)
+            if cardFrames.isEmpty {
+                rect = NSRect(x: BoardMetrics.sidePadding, y: BoardMetrics.cardTop, width: 2, height: BoardMetrics.cardHeight)
+            } else if index < cardFrames.count {
+                let frame = cardFrames[index]
+                rect = NSRect(x: frame.minX - 3, y: frame.minY + 3, width: 2, height: frame.height - 6)
             } else {
-                let frame = chipFrames[chipFrames.count - 1]
-                rect = NSRect(x: frame.maxX + 2, y: frame.minY + 2, width: 2, height: frame.height - 4)
+                let frame = cardFrames[cardFrames.count - 1]
+                rect = NSRect(x: frame.maxX + 2, y: frame.minY + 3, width: 2, height: frame.height - 6)
             }
             NSColor.controlAccentColor.setFill()
             NSBezierPath(roundedRect: rect, xRadius: 1, yRadius: 1).fill()
@@ -326,40 +367,42 @@ final class ComponentZoneView: NSView {
             return
         }
 
-        let rowHeight = BoardMetrics.chipHeight + BoardMetrics.chipGap
+        let rowHeight = BoardMetrics.cardHeight + BoardMetrics.cardGap
         let maxRow = (items.count - 1) / BoardMetrics.columns
 
-        if point.y < BoardMetrics.chipTop {
+        if point.y < BoardMetrics.cardTop {
             dropIndex = 0
             return
         }
-        if point.y > BoardMetrics.chipTop + CGFloat(maxRow + 1) * rowHeight {
+        if point.y > BoardMetrics.cardTop + CGFloat(maxRow + 1) * rowHeight {
             dropIndex = items.count
             return
         }
 
-        var row = Int((point.y - BoardMetrics.chipTop) / rowHeight)
+        var row = Int((point.y - BoardMetrics.cardTop) / rowHeight)
         row = min(max(0, row), maxRow)
 
         let rowStart = row * BoardMetrics.columns
         let rowEnd = min(rowStart + BoardMetrics.columns, items.count)
         var offset = 0
-        for index in rowStart..<rowEnd where point.x > chipFrames[index].midX {
+        for index in rowStart..<rowEnd where point.x > cardFrames[index].midX {
             offset += 1
         }
         dropIndex = min(items.count, rowStart + offset)
     }
 }
 
-// MARK: - 可拖动 chip
+// MARK: - 实际组件预览卡片
 
-final class ComponentChipView: NSView, NSDraggingSource {
+final class ComponentPreviewCardView: NSView, NSDraggingSource {
 
     let kind: StatusComponentKind
     let zone: ComponentZoneKind
 
     private var mouseDownLocation: NSPoint?
     private var dragStarted = false
+    private var previewImage: NSImage?
+    private var previewIsDark: Bool?
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -369,49 +412,76 @@ final class ComponentChipView: NSView, NSDraggingSource {
         self.zone = zone
         super.init(frame: .zero)
         setAccessibilityLabel("\(kind.title)，可拖动")
+        setAccessibilityHelp("拖动调整状态栏顺序，或拖到备选区移除")
     }
 
     required init?(coder: NSCoder) { nil }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        previewImage = nil
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let active = zone == .active
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        let card = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 9, yRadius: 9)
         if active {
             NSColor.controlAccentColor.withAlphaComponent(0.16).setFill()
         } else {
             Palette.cardFill.setFill()
         }
-        path.fill()
-        (active ? NSColor.controlAccentColor.withAlphaComponent(0.35) : Palette.cardStroke).setStroke()
-        path.lineWidth = 1
-        path.stroke()
+        card.fill()
 
-        let gripColor = active
-            ? NSColor.labelColor.withAlphaComponent(0.38)
-            : NSColor.secondaryLabelColor.withAlphaComponent(0.4)
-        gripColor.setFill()
-        for row in 0..<3 {
-            for column in 0..<2 {
-                let dot = NSRect(
-                    x: 8 + CGFloat(column) * 3.2,
-                    y: bounds.midY - 4.2 + CGFloat(row) * 4.2,
-                    width: 1.6,
-                    height: 1.6
-                )
-                NSBezierPath(ovalIn: dot).fill()
-            }
-        }
+        (active ? NSColor.controlAccentColor.withAlphaComponent(0.4) : Palette.cardStroke).setStroke()
+        card.lineWidth = 1
+        card.stroke()
+
+        let image = componentImage()
+        let targetHeight = BoardMetrics.previewHeight
+        let scale = targetHeight / image.size.height
+        let targetWidth = image.size.width * scale
+        let imageRect = NSRect(
+            x: (bounds.width - targetWidth) / 2,
+            y: 2,
+            width: targetWidth,
+            height: targetHeight
+        )
+        image.draw(in: imageRect)
 
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 10, weight: .medium),
-            .foregroundColor: active ? NSColor.labelColor : NSColor.secondaryLabelColor,
+            .font: NSFont.systemFont(ofSize: 8, weight: .regular),
+            .foregroundColor: active
+                ? NSColor.secondaryLabelColor
+                : NSColor.tertiaryLabelColor,
         ]
-        let title = kind.title as NSString
-        let size = title.size(withAttributes: attributes)
-        title.draw(
-            at: NSPoint(x: 20, y: bounds.midY - size.height / 2),
+        let caption = kind.title as NSString
+        let size = caption.size(withAttributes: attributes)
+        caption.draw(
+            at: NSPoint(x: (bounds.width - size.width) / 2, y: bounds.height - size.height - 3),
             withAttributes: attributes
         )
+    }
+
+    private func componentImage() -> NSImage {
+        let dark = effectiveAppearance.isDark
+        if let previewImage, previewIsDark == dark {
+            return previewImage
+        }
+
+        let baseInk: NSColor = dark ? .white : .black
+        let ink = zone == .active ? baseInk : baseInk.withAlphaComponent(0.62)
+        let image = StatusBarRenderer.image(
+            components: StatusComponents(order: [kind]),
+            snapshot: ComponentPreviewData.snapshot,
+            cpuHistory: ComponentPreviewData.cpuHistory,
+            memoryHistory: ComponentPreviewData.memoryHistory,
+            ink: ink,
+            template: false
+        )
+        previewImage = image
+        previewIsDark = dark
+        return image
     }
 
     override func resetCursorRects() {

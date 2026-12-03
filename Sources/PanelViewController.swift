@@ -28,6 +28,16 @@ final class PanelViewController: NSViewController {
     private let swapLabel = makeLabel("交换 —", size: 10, color: .tertiaryLabelColor, mono: true)
     private let topMemoryLabel = makeLabel("最大 —", size: 10, color: .secondaryLabelColor)
 
+    private var cpuTopChevron: NSImageView!
+    private var memTopChevron: NSImageView!
+    private var cpuTopList: NSStackView!
+    private var memTopList: NSStackView!
+    private var cpuTopRows: [TopProcessRow] = []
+    private var memTopRows: [TopProcessRow] = []
+    private var cpuTopExpanded = false
+    private var memTopExpanded = false
+    var onPreferredSizeChange: ((NSSize) -> Void)?
+
     private let diskValueLabel = makeLabel("—", size: 10.5, color: .secondaryLabelColor, mono: true)
     private let diskMeter = MeterView()
     private let downLabel = makeLabel("↓ —", size: 10.5, color: Palette.down, mono: true)
@@ -97,9 +107,21 @@ final class PanelViewController: NSViewController {
         let loadRow = hStack([loadLabel, flexibleSpacer(), splitLabel], spacing: 6)
 
         let flame = makeSymbol("flame.fill", size: 9, color: .systemOrange)
-        let topRow = hStack([flame, topCPULabel, flexibleSpacer()], spacing: 4)
+        cpuTopChevron = makeSymbol("chevron.right", size: 8, color: .tertiaryLabelColor, weight: .semibold)
+        let topRow = hStack([flame, topCPULabel, flexibleSpacer(), cpuTopChevron], spacing: 4)
+        let topClickable = makeClickableRow(
+            topRow,
+            action: #selector(toggleCPUTop),
+            toolTip: "点击查看 CPU 前 5"
+        )
 
-        return vStack([titleRow, cpuSpark, coreBars, loadRow, topRow], spacing: 7)
+        let list = makeTopProcessList(isMemory: false)
+        cpuTopList = list.stack
+        cpuTopRows = list.rows
+
+        let content = vStack([titleRow, cpuSpark, coreBars, loadRow, topClickable, cpuTopList], spacing: 7)
+        topClickable.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        return content
     }
 
     private func makeMemoryContent() -> NSView {
@@ -121,11 +143,84 @@ final class PanelViewController: NSViewController {
         grid.yPlacement = .center
         grid.translatesAutoresizingMaskIntoConstraints = false
 
-        swapLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        topMemoryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let footerRow = hStack([swapLabel, flexibleSpacer(), topMemoryLabel], spacing: 6)
+        let swapRow = hStack([swapLabel, flexibleSpacer()], spacing: 6)
 
-        return vStack([titleRow, memBar, grid, footerRow], spacing: 8)
+        memTopChevron = makeSymbol("chevron.right", size: 8, color: .tertiaryLabelColor, weight: .semibold)
+        let memTopIcon = makeSymbol("chart.bar.fill", size: 9, color: Palette.wired)
+        let topRow = hStack([memTopIcon, topMemoryLabel, flexibleSpacer(), memTopChevron], spacing: 4)
+        let topClickable = makeClickableRow(
+            topRow,
+            action: #selector(toggleMemoryTop),
+            toolTip: "点击查看内存前 5"
+        )
+
+        let list = makeTopProcessList(isMemory: true)
+        memTopList = list.stack
+        memTopRows = list.rows
+
+        let content = vStack([titleRow, memBar, grid, swapRow, topClickable, memTopList], spacing: 8)
+        topClickable.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        return content
+    }
+
+    private func makeClickableRow(_ content: NSView, action: Selector, toolTip: String) -> NSView {
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        content.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(content)
+
+        let button = NSButton()
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.isBordered = false
+        button.isTransparent = true
+        button.title = ""
+        button.focusRingType = .none
+        button.target = self
+        button.action = action
+        button.toolTip = toolTip
+        container.addSubview(button)
+
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            content.topAnchor.constraint(equalTo: container.topAnchor),
+            content.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            button.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            button.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            button.topAnchor.constraint(equalTo: container.topAnchor),
+            button.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        return container
+    }
+
+    private func makeTopProcessList(isMemory: Bool) -> (stack: NSStackView, rows: [TopProcessRow]) {
+        var rows: [TopProcessRow] = []
+        var views: [NSView] = []
+
+        let divider = NSBox()
+        divider.boxType = .separator
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        views.append(divider)
+
+        for _ in 0..<5 {
+            let rank = makeLabel("", size: 9, color: .tertiaryLabelColor, mono: true)
+            rank.widthAnchor.constraint(equalToConstant: 12).isActive = true
+
+            let name = makeLabel("—", size: 10, color: .labelColor)
+            let value = makeLabel("—", size: 10, color: .secondaryLabelColor, mono: true)
+            value.alignment = .right
+            value.widthAnchor.constraint(equalToConstant: isMemory ? 50 : 44).isActive = true
+
+            let row = hStack([rank, name, flexibleSpacer(), value], spacing: 6)
+            row.isHidden = true
+            rows.append(TopProcessRow(root: row, rank: rank, name: name, value: value))
+            views.append(row)
+        }
+
+        let stack = vStack(views, spacing: 3)
+        stack.isHidden = true
+        return (stack, rows)
     }
 
     private func legendItem(color: NSColor, title: String, value: NSTextField) -> NSView {
@@ -203,6 +298,7 @@ final class PanelViewController: NSViewController {
     // MARK: - 数据刷新
 
     func update(with snapshot: Snapshot, history: [Double]) {
+        _ = view
         subtitleLabel.stringValue = "已运行 \(Fmt.uptime(snapshot.uptime)) · \(snapshot.processCount) 个进程"
 
         let cpu = snapshot.cpu
@@ -221,6 +317,11 @@ final class PanelViewController: NSViewController {
             topCPULabel.stringValue = "最忙 \(displayName(top.name)) · \(value)"
         } else {
             topCPULabel.stringValue = "最忙 —"
+        }
+        updateTopRows(cpuTopRows, processes: snapshot.topCPU) { process in
+            process.cpu >= 10
+                ? String(format: "%.0f%%", process.cpu)
+                : String(format: "%.1f%%", process.cpu)
         }
 
         let memory = snapshot.memory
@@ -247,11 +348,66 @@ final class PanelViewController: NSViewController {
         } else {
             topMemoryLabel.stringValue = "最大 —"
         }
+        updateTopRows(memTopRows, processes: snapshot.topMemory) { process in
+            Fmt.bytes(process.memory)
+        }
 
         diskValueLabel.stringValue = "剩余 \(Fmt.diskBytes(snapshot.disk.free)) · \(Fmt.percent(snapshot.disk.usage)) 已用"
         diskMeter.value = snapshot.disk.usage
         downLabel.stringValue = "↓ \(Fmt.rate(snapshot.network.down))"
         upLabel.stringValue = "↑ \(Fmt.rate(snapshot.network.up))"
+    }
+
+    private func updateTopRows(
+        _ rows: [TopProcessRow],
+        processes: [ProcessStat],
+        value: (ProcessStat) -> String
+    ) {
+        for (index, row) in rows.enumerated() {
+            guard index < processes.count else {
+                row.root.isHidden = true
+                continue
+            }
+            let process = processes[index]
+            row.root.isHidden = false
+            row.rank.stringValue = "\(index + 1)"
+            row.name.stringValue = displayName(process.name)
+            row.name.toolTip = process.name
+            row.value.stringValue = value(process)
+        }
+    }
+
+    private func updateChevron(_ imageView: NSImageView, expanded: Bool) {
+        let name = expanded ? "chevron.down" : "chevron.right"
+        imageView.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 8, weight: .semibold))
+    }
+
+    @objc private func toggleCPUTop() {
+        cpuTopExpanded.toggle()
+        applyTopExpansion()
+    }
+
+    @objc private func toggleMemoryTop() {
+        memTopExpanded.toggle()
+        applyTopExpansion()
+    }
+
+    func setTopListsExpanded(cpu: Bool, memory: Bool) {
+        _ = view
+        cpuTopExpanded = cpu
+        memTopExpanded = memory
+        applyTopExpansion(notify: false)
+    }
+
+    private func applyTopExpansion(notify: Bool = true) {
+        cpuTopList.isHidden = !cpuTopExpanded
+        memTopList.isHidden = !memTopExpanded
+        updateChevron(cpuTopChevron, expanded: cpuTopExpanded)
+        updateChevron(memTopChevron, expanded: memTopExpanded)
+        guard notify else { return }
+        view.layoutSubtreeIfNeeded()
+        onPreferredSizeChange?(preferredSize)
     }
 
     private func displayName(_ name: String) -> String {
@@ -281,4 +437,12 @@ final class PanelViewController: NSViewController {
     @objc private func quitTapped() {
         onQuit?()
     }
+}
+
+
+private struct TopProcessRow {
+    let root: NSView
+    let rank: NSTextField
+    let name: NSTextField
+    let value: NSTextField
 }

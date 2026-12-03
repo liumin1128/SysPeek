@@ -278,6 +278,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panel.onQuit = {
             NSApp.terminate(nil)
         }
+        panel.onPreferredSizeChange = { [weak self] size in
+            guard let self, self.popover.isShown else { return }
+            self.popover.contentSize = size
+        }
     }
 
     private func togglePopover() {

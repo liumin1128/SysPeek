@@ -4,7 +4,7 @@
 
 **轻量级 macOS 菜单栏系统监控。** 纯原生 **Swift + AppKit**，零第三方依赖。
 
-`macOS 13+` · `Apple Silicon` · `Swift 5` · `684 KB` · `MIT`
+`macOS 13+` · `Apple Silicon` · `Swift 5` · `708 KB` · `MIT`
 
 [下载最新版](https://github.com/liumin1128/SysPeek/releases/latest) · [技术说明](TECHNICAL.md) · [变更记录](CHANGELOG.md)
 
@@ -21,9 +21,9 @@
 
 ## 主面板
 
-![SysPeek 主面板](docs/preview-dark.png)
+<img src="docs/preview-expanded-dark.png" width="440" alt="SysPeek 主面板" />
 
-CPU、内存构成与压力、磁盘、网络、进程 Top 和实时曲线。
+CPU、内存构成与压力、磁盘、网络和实时曲线。点击 CPU 的「最忙」或内存的「最大」行，可展开前 5 排行。
 
 ## 功能
 
@@ -31,6 +31,7 @@ CPU、内存构成与压力、磁盘、网络、进程 Top 和实时曲线。
 - **内存**：应用 / 联动 / 压缩 / 缓存堆叠条，swap，内存压力，最大内存进程
 - **磁盘 / 网络**：剩余容量、使用率、实时上下行
 - **状态栏**：组件自由组合、拖拽排序、固定宽度、1/2/5 秒刷新
+- **Top 5**：点击 CPU / 内存的最大占用行，展开前 5 进程排行
 - **按需采样**：只对显示中的组件调用系统 API；全部关闭时定时器停止
 - **原生体验**：深色/浅色自适应、无 Dock 图标、登录自启、零第三方依赖
 
@@ -38,7 +39,7 @@ CPU、内存构成与压力、磁盘、网络、进程 Top 和实时曲线。
 
 ### 下载
 
-1. 打开 [最新 Release](https://github.com/liumin1128/SysPeek/releases/latest)，下载 `SysPeek-1.4.8-macOS-arm64.zip`
+1. 打开 [最新 Release](https://github.com/liumin1128/SysPeek/releases/latest)，下载 `SysPeek-1.4.9-macOS-arm64.zip`
 2. 解压后把 `SysPeek.app` 拖到 `~/Applications` 或 `/Applications`
 3. 首次启动如被 Gatekeeper 拦截，请右键 → **打开**（ad-hoc 签名，未做公证）
 

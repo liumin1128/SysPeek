@@ -36,6 +36,11 @@ def main() -> None:
     polish(os.path.join(HERE, "raw/preview-dark.png"), os.path.join(HERE, "preview-dark.png"), True)
     polish(os.path.join(HERE, "raw/preview-light.png"), os.path.join(HERE, "preview-light.png"), False)
     polish(
+        os.path.join(HERE, "raw/preview-dark-expanded.png"),
+        os.path.join(HERE, "preview-expanded-dark.png"),
+        True,
+    )
+    polish(
         os.path.join(HERE, "raw/settings-dark.png"),
         os.path.join(HERE, "settings-dark.png"),
         True,

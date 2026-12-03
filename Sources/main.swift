@@ -105,9 +105,17 @@ private func render(view: NSView, size: NSSize, to path: String, appearance: NSA
     try data.write(to: URL(fileURLWithPath: path))
 }
 
-private func renderPanel(_ data: PreviewData, to path: String, appearance: NSAppearance.Name?) throws {
+private func renderPanel(
+    _ data: PreviewData,
+    expanded: Bool,
+    to path: String,
+    appearance: NSAppearance.Name?
+) throws {
     let panel = PanelViewController()
     panel.update(with: data.snapshot, history: data.cpuHistory)
+    if expanded {
+        panel.setTopListsExpanded(cpu: true, memory: true)
+    }
     let size = panel.preferredSize
     try render(view: panel.view, size: size, to: path, appearance: appearance)
     print("面板预览已写入  \(path)  (\(Int(size.width))×\(Int(size.height)) @2x)")
@@ -213,7 +221,12 @@ if previewFlags.contains(where: { arguments.contains($0) }) {
             var appearance: NSAppearance.Name?
             if arguments.contains("--light") { appearance = .aqua }
             if arguments.contains("--dark") { appearance = .darkAqua }
-            try renderPanel(data, to: arguments[index + 1], appearance: appearance)
+            try renderPanel(
+                data,
+                expanded: arguments.contains("--expanded"),
+                to: arguments[index + 1],
+                appearance: appearance
+            )
         }
         if let index = arguments.firstIndex(of: "--render-settings"), index + 1 < arguments.count {
             var appearance: NSAppearance.Name?

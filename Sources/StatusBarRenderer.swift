@@ -14,7 +14,7 @@ enum StatusBarRenderer {
         static let cpuCores: CGFloat = 48
         static let memoryText: CGFloat = 56
         static let memorySparkline: CGFloat = 40
-        static let network: CGFloat = 70
+        static let network: CGFloat = 74
         static let fallback: CGFloat = 28
     }
 
@@ -263,8 +263,8 @@ enum StatusBarRenderer {
     private static func drawNetwork(_ stats: NetworkStats?, in rect: NSRect, ink: NSColor) {
         let up = stats.map { Fmt.compactRate($0.up) } ?? "—"
         let down = stats.map { Fmt.compactRate($0.down) } ?? "—"
-        drawNetworkRow(arrow: "↑", value: up, centerY: rect.maxY - 5.7, rect: rect, ink: ink, alpha: 0.82)
-        drawNetworkRow(arrow: "↓", value: down, centerY: rect.minY + 5.7, rect: rect, ink: ink, alpha: 0.96)
+        drawNetworkRow(arrow: "↑", value: up, centerY: rect.maxY - 5.6, rect: rect, ink: ink, alpha: 0.82)
+        drawNetworkRow(arrow: "↓", value: down, centerY: rect.minY + 5.6, rect: rect, ink: ink, alpha: 0.96)
     }
 
     private static func drawNetworkRow(
@@ -275,8 +275,8 @@ enum StatusBarRenderer {
         ink: NSColor,
         alpha: CGFloat
     ) {
-        let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .medium)
-        let arrowFont = NSFont.systemFont(ofSize: 8.5, weight: .semibold)
+        let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .bold)
+        let arrowFont = NSFont.systemFont(ofSize: 9, weight: .bold)
         let valueAttributes: [NSAttributedString.Key: Any] = [
             .font: valueFont,
             .foregroundColor: ink.withAlphaComponent(alpha),

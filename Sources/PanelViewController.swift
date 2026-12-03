@@ -199,12 +199,6 @@ final class PanelViewController: NSViewController {
         var rows: [TopProcessRow] = []
         var views: [NSView] = []
 
-        let divider = NSBox()
-        divider.boxType = .separator
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        views.append(divider)
-
         for _ in 0..<5 {
             let rank = makeLabel("", size: 9.5, color: .tertiaryLabelColor, mono: true)
             rank.widthAnchor.constraint(equalToConstant: 14).isActive = true

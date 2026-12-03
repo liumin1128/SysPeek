@@ -39,7 +39,7 @@ CPU、内存构成与压力、磁盘、网络和实时曲线。点击 CPU 的「
 
 ### 下载
 
-1. 打开 [最新 Release](https://github.com/liumin1128/SysPeek/releases/latest)，下载 `SysPeek-1.4.10-macOS-arm64.zip`
+1. 打开 [最新 Release](https://github.com/liumin1128/SysPeek/releases/latest)，下载 `SysPeek-1.4.11-macOS-arm64.zip`
 2. 解压后把 `SysPeek.app` 拖到 `~/Applications` 或 `/Applications`
 3. 首次启动如被 Gatekeeper 拦截，请右键 → **打开**（ad-hoc 签名，未做公证）
 

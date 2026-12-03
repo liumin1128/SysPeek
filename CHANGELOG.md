@@ -6,6 +6,7 @@
 - `ComponentBoardView` 的拖放处理方法改为私有，收窄内部 API
 - README 补充按当前顺序渲染状态栏的调试命令
 - 补充本变更记录
+- 文档：新增简洁 README、完整技术说明和 release 安装包
 
 行为与 v1.4.6 完全一致。
 

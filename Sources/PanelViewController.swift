@@ -87,8 +87,9 @@ final class PanelViewController: NSViewController {
     }
 
     private func makeCPUContent() -> NSView {
+        let icon = makeSymbol("cpu", size: 10, color: Palette.cpu)
         let title = makeLabel("CPU", size: 13, weight: .semibold, color: .labelColor)
-        let titleRow = hStack([title, flexibleSpacer(), cpuValueLabel, cpuCoreLabel], spacing: 7)
+        let titleRow = hStack([icon, title, cpuCoreLabel, flexibleSpacer(), cpuValueLabel], spacing: 6)
 
         cpuSpark.heightAnchor.constraint(equalToConstant: 44).isActive = true
         coreBars.heightAnchor.constraint(equalToConstant: 18).isActive = true
@@ -102,8 +103,9 @@ final class PanelViewController: NSViewController {
     }
 
     private func makeMemoryContent() -> NSView {
+        let icon = makeSymbol("memorychip", size: 10, color: Palette.wired)
         let title = makeLabel("内存", size: 13, weight: .semibold, color: .labelColor)
-        let titleRow = hStack([title, flexibleSpacer(), memValueLabel, memDetailLabel], spacing: 8)
+        let titleRow = hStack([icon, title, memDetailLabel, flexibleSpacer(), memValueLabel], spacing: 6)
 
         memBar.heightAnchor.constraint(equalToConstant: 10).isActive = true
 

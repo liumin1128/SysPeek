@@ -276,43 +276,27 @@ enum StatusBarRenderer {
         alpha: CGFloat
     ) {
         let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .bold)
+        let arrowFont = NSFont.systemFont(ofSize: 10, weight: .bold)
+        let arrow = arrowUp ? "↑" : "↓"
+
         let valueAttributes: [NSAttributedString.Key: Any] = [
             .font: valueFont,
             .foregroundColor: ink.withAlphaComponent(alpha),
         ]
+        let arrowAttributes: [NSAttributedString.Key: Any] = [
+            .font: arrowFont,
+            .foregroundColor: ink.withAlphaComponent(0.92),
+        ]
 
-        // 自绘粗箭头，比 Unicode ↑/↓ 在小尺寸下更清楚
-        let arrowColor = ink.withAlphaComponent(0.92)
-        let arrowX = rect.minX + 3.5
-        let halfHeight: CGFloat = 4.2
-        let stemTop = arrowUp ? centerY + halfHeight - 1 : centerY + halfHeight
-        let stemBottom = arrowUp ? centerY - halfHeight : centerY - halfHeight + 1
-
-        let stem = NSBezierPath()
-        stem.move(to: NSPoint(x: arrowX, y: stemBottom))
-        stem.line(to: NSPoint(x: arrowX, y: stemTop))
-        stem.lineWidth = 1.8
-        stem.lineCapStyle = .round
-        arrowColor.setStroke()
-        stem.stroke()
-
-        let head = NSBezierPath()
-        if arrowUp {
-            head.move(to: NSPoint(x: arrowX, y: centerY + halfHeight))
-            head.line(to: NSPoint(x: arrowX - 3, y: centerY + halfHeight - 4))
-            head.line(to: NSPoint(x: arrowX + 3, y: centerY + halfHeight - 4))
-        } else {
-            head.move(to: NSPoint(x: arrowX, y: centerY - halfHeight))
-            head.line(to: NSPoint(x: arrowX - 3, y: centerY - halfHeight + 4))
-            head.line(to: NSPoint(x: arrowX + 3, y: centerY - halfHeight + 4))
-        }
-        head.close()
-        arrowColor.setFill()
-        head.fill()
-
+        let arrowSize = (arrow as NSString).size(withAttributes: arrowAttributes)
         let valueSize = (value as NSString).size(withAttributes: valueAttributes)
+
+        (arrow as NSString).draw(
+            at: NSPoint(x: rect.minX + 1, y: centerY - arrowSize.height / 2),
+            withAttributes: arrowAttributes
+        )
         (value as NSString).draw(
-            at: NSPoint(x: rect.minX + 8, y: centerY - valueSize.height / 2),
+            at: NSPoint(x: rect.minX + 10, y: centerY - valueSize.height / 2),
             withAttributes: valueAttributes
         )
     }

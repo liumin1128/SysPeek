@@ -52,13 +52,17 @@ final class PanelViewController: NSViewController {
         let diskCard = makeCard(makeDiskNetworkContent())
         let footer = makeFooter()
 
-        rootStack = vStack([header, cpuCard, memoryCard, diskCard, footer], spacing: 10, alignment: .width)
+        rootStack = vStack([header, cpuCard, memoryCard, diskCard, footer], spacing: 10, alignment: .leading)
         root.addSubview(rootStack)
         NSLayoutConstraint.activate([
             rootStack.topAnchor.constraint(equalTo: root.topAnchor, constant: 14),
             rootStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
             rootStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
         ])
+        // 显式拉齐每个卡片/行的宽度，避免 NSStackView 按内容宽度收缩 CPU 卡片
+        for item in rootStack.arrangedSubviews {
+            item.widthAnchor.constraint(equalTo: rootStack.widthAnchor).isActive = true
+        }
 
         view = root
     }

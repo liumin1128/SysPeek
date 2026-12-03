@@ -103,9 +103,11 @@ func flexibleSpacer() -> NSView {
 // MARK: - 背景
 
 final class PanelBackgroundView: NSView {
-    override var isOpaque: Bool { true }
+    // macOS 26+ 交给 NSPopover 自己的系统材质；13–25 保持原来的不透明渐变。
+    override var isOpaque: Bool { !AppearancePolicy.usesSystemMaterial }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard !AppearancePolicy.usesSystemMaterial else { return }
         let dark = effectiveAppearance.isDark
         let top = dark
             ? NSColor(srgbRed: 0.125, green: 0.125, blue: 0.145, alpha: 1)

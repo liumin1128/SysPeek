@@ -213,6 +213,9 @@ let previewFlags = ["--self-test", "--render-preview", "--render-settings", "--r
 
 if previewFlags.contains(where: { arguments.contains($0) }) {
     _ = NSApplication.shared
+    // 离屏渲染没有窗口背景，系统材质无法正确出图；预览默认走旧的平面外观。
+    // 需要检查 macOS 26+ 的布局时传 --material（此时背景是透明的）。
+    AppearancePolicy.forceLegacySurface = !arguments.contains("--material")
     let data = collectPreviewData()
     printMetrics(data.snapshot)
 

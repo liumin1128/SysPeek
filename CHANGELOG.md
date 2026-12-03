@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.4.13
+
+- 修复设置页在 macOS 26+ 上使用 `NSVisualEffectView` 后背景发灰、文字对比度下降的问题
+- 设置页恢复原来的自绘渐变；窗口标题栏、尺寸、拖拽和控件行为完全不变
+- 面板继续在 macOS 26+ 使用系统 popover 材质；macOS 13–25 保持原外观
+
+
+## v1.4.12
+
+- macOS 26+：面板背景改为透出 `NSPopover` 的系统材质，设置页改用 `NSVisualEffectView` 材质背景
+- macOS 13–25：保留原来的自绘渐变，布局、交互、采样和最低系统版本不变
+- 未引入 `NSGlassEffectView`，仍可用旧 SDK 编译；新增 `Sources/Appearance.swift` 统一策略
+- 离屏预览默认使用平面外观；新增 `--material` 用于检查 26+ 的透明布局
+- 更新 README 的 Gatekeeper 首次启动说明（macOS 15+ 使用“仍要打开”）
+
+
 ## v1.4.11
 
 - 移除 Top 5 排行上方的分割线

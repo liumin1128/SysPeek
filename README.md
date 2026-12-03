@@ -2,7 +2,7 @@
 
 # SysPeek
 
-**轻量级 macOS 菜单栏系统监控。** 纯原生 **Swift + AppKit**，零第三方依赖。
+**轻量级 macOS 菜单栏系统监控。** 纯原生 **Swift + AppKit**，零第三方依赖；macOS 26+ 面板使用系统材质。
 
 `macOS 13+` · `Apple Silicon` · `Swift 5` · `708 KB` · `MIT`
 
@@ -23,7 +23,11 @@
 
 <img src="docs/preview-expanded-dark.png" width="440" alt="SysPeek 主面板" />
 
+<sub>截图为经典自绘背景；macOS 26+ 的面板背景由系统 popover 材质提供。</sub>
+
 CPU、内存构成与压力、磁盘、网络和实时曲线。点击 CPU 的「最忙」或内存的「最大」行，可展开前 5 排行。
+
+在 macOS 26 及以上，面板背景交给系统 popover 材质（Liquid Glass 风格）；macOS 13–25 以及设置页保持原来的自绘背景。
 
 ## 功能
 
@@ -33,15 +37,15 @@ CPU、内存构成与压力、磁盘、网络和实时曲线。点击 CPU 的「
 - **状态栏**：组件自由组合、拖拽排序、固定宽度、1/2/5 秒刷新
 - **Top 5**：点击 CPU / 内存的最大占用行，展开前 5 进程排行
 - **按需采样**：只对显示中的组件调用系统 API；全部关闭时定时器停止
-- **原生体验**：深色/浅色自适应、无 Dock 图标、登录自启、零第三方依赖
+- **原生体验**：macOS 26+ 面板系统材质、深色/浅色自适应、无 Dock 图标、登录自启、零第三方依赖
 
 ## 安装
 
 ### 下载
 
-1. 打开 [最新 Release](https://github.com/liumin1128/SysPeek/releases/latest)，下载 `SysPeek-1.4.11-macOS-arm64.zip`
+1. 打开 [最新 Release](https://github.com/liumin1128/SysPeek/releases/latest)，下载 `SysPeek-1.4.13-macOS-arm64.zip`
 2. 解压后把 `SysPeek.app` 拖到 `~/Applications` 或 `/Applications`
-3. 首次启动如被 Gatekeeper 拦截，请右键 → **打开**（ad-hoc 签名，未做公证）
+3. 首次启动如被 Gatekeeper 拦截：macOS 14 及更早右键 → **打开**；macOS 15 及以后到 **系统设置 → 隐私与安全性 → 仍要打开**（ad-hoc 签名，未做公证）
 
 发布包为 **Apple Silicon (arm64)**，最低 macOS 13。
 
@@ -79,7 +83,7 @@ open build/SysPeek.app
 | 全部组件开启、面板关闭 | 约 1.2% | 77 MB |
 | 全部组件开启、面板打开 | 约 1.4% | 102 MB |
 
-App 体积 **684 KB**。更完整的指标口径、采样策略和性能说明见 [技术说明](TECHNICAL.md)。
+App 体积 **708 KB**。更完整的指标口径、采样策略和性能说明见 [技术说明](TECHNICAL.md)。
 
 ## 已知限制
 

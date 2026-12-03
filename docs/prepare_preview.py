@@ -48,6 +48,12 @@ def main() -> None:
         radius=18,
     )
     polish(
+        os.path.join(HERE, "raw/settings-mixed-dark.png"),
+        os.path.join(HERE, "settings-drag.png"),
+        True,
+        radius=18,
+    )
+    polish(
         os.path.join(HERE, "raw/status.png"),
         os.path.join(HERE, "status-preview.png"),
         True,

@@ -3,24 +3,19 @@ import Foundation
 enum Preferences {
     private enum Key {
         static let interval = "refreshInterval"
-        static let cpuText = "status.cpuText"
-        static let cpuSparkline = "status.cpuSparkline"
-        static let cpuCores = "status.cpuCores"
-        static let memoryText = "status.memoryText"
-        static let memorySparkline = "status.memorySparkline"
-        static let network = "status.network"
+        static let order = "status.order"
+
+        // 1.1 及以前的布尔开关，仅用于迁移
+        static let legacyCPU = "status.cpuText"
+        static let legacyCPUSparkline = "status.cpuSparkline"
+        static let legacyCPUCores = "status.cpuCores"
+        static let legacyMemory = "status.memoryText"
+        static let legacyMemorySparkline = "status.memorySparkline"
+        static let legacyNetwork = "status.network"
     }
 
     static func register() {
-        UserDefaults.standard.register(defaults: [
-            Key.interval: 1.0,
-            Key.cpuText: true,
-            Key.cpuSparkline: true,
-            Key.cpuCores: true,
-            Key.memoryText: true,
-            Key.memorySparkline: true,
-            Key.network: true,
-        ])
+        UserDefaults.standard.register(defaults: [Key.interval: 1.0])
     }
 
     // MARK: 刷新间隔
@@ -38,27 +33,44 @@ enum Preferences {
 
     static var statusComponents: StatusComponents {
         let defaults = UserDefaults.standard
-        func flag(_ key: String, fallback: Bool) -> Bool {
-            (defaults.object(forKey: key) as? Bool) ?? fallback
+
+        if let raw = defaults.array(forKey: Key.order) as? [String] {
+            let kinds = raw.compactMap(StatusComponentKind.init(rawValue:))
+            return StatusComponents(order: kinds)
         }
-        return StatusComponents(
-            cpuText: flag(Key.cpuText, fallback: true),
-            cpuSparkline: flag(Key.cpuSparkline, fallback: true),
-            cpuCores: flag(Key.cpuCores, fallback: true),
-            memoryText: flag(Key.memoryText, fallback: true),
-            memorySparkline: flag(Key.memorySparkline, fallback: true),
-            network: flag(Key.network, fallback: true)
-        )
+
+        // 从 1.1 的六组布尔开关迁移，保留用户当时的选择
+        let legacy: [(StatusComponentKind, String)] = [
+            (.cpuText, Key.legacyCPU),
+            (.cpuSparkline, Key.legacyCPUSparkline),
+            (.cpuCores, Key.legacyCPUCores),
+            (.memoryText, Key.legacyMemory),
+            (.memorySparkline, Key.legacyMemorySparkline),
+            (.network, Key.legacyNetwork),
+        ]
+        var migrated: [StatusComponentKind] = []
+        var foundLegacy = false
+        for (kind, key) in legacy {
+            if let value = defaults.object(forKey: key) as? Bool {
+                foundLegacy = true
+                if value { migrated.append(kind) }
+            }
+        }
+        if foundLegacy {
+            return StatusComponents(order: migrated)
+        }
+        return .standard
     }
 
     static func setStatusComponents(_ components: StatusComponents) {
         let defaults = UserDefaults.standard
-        defaults.set(components.cpuText, forKey: Key.cpuText)
-        defaults.set(components.cpuSparkline, forKey: Key.cpuSparkline)
-        defaults.set(components.cpuCores, forKey: Key.cpuCores)
-        defaults.set(components.memoryText, forKey: Key.memoryText)
-        defaults.set(components.memorySparkline, forKey: Key.memorySparkline)
-        defaults.set(components.network, forKey: Key.network)
+        defaults.set(components.order.map(\.rawValue), forKey: Key.order)
+        for key in [
+            Key.legacyCPU, Key.legacyCPUSparkline, Key.legacyCPUCores,
+            Key.legacyMemory, Key.legacyMemorySparkline, Key.legacyNetwork,
+        ] {
+            defaults.removeObject(forKey: key)
+        }
     }
 }
 

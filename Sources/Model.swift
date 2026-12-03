@@ -1,24 +1,50 @@
 import Foundation
 
-// MARK: - 状态栏组件开关
+// MARK: - 状态栏组件
+
+enum StatusComponentKind: String, CaseIterable, Hashable {
+    case cpuText
+    case cpuSparkline
+    case cpuCores
+    case memoryText
+    case memorySparkline
+    case network
+
+    var title: String {
+        switch self {
+        case .cpuText: return "CPU 百分比"
+        case .cpuSparkline: return "CPU 折线"
+        case .cpuCores: return "CPU 核心柱"
+        case .memoryText: return "内存压力"
+        case .memorySparkline: return "内存折线"
+        case .network: return "网络速率"
+        }
+    }
+
+    var isCPU: Bool {
+        self == .cpuText || self == .cpuSparkline || self == .cpuCores
+    }
+
+    var isMemory: Bool {
+        self == .memoryText || self == .memorySparkline
+    }
+}
 
 struct StatusComponents: Equatable {
-    var cpuText = true
-    var cpuSparkline = true
-    var cpuCores = true
-    var memoryText = true
-    var memorySparkline = true
-    var network = true
+    /// 显示区中的组件，数组顺序就是状态栏从左到右的顺序。
+    var order: [StatusComponentKind]
+
+    init(order: [StatusComponentKind] = StatusComponentKind.allCases) {
+        var seen = Set<StatusComponentKind>()
+        self.order = order.filter { seen.insert($0).inserted }
+    }
 
     static let standard = StatusComponents()
 
-    var anyEnabled: Bool {
-        cpuText || cpuSparkline || cpuCores || memoryText || memorySparkline || network
-    }
-
-    var needsCPU: Bool { cpuText || cpuSparkline || cpuCores }
-    var needsMemory: Bool { memoryText || memorySparkline }
-    var needsNetwork: Bool { network }
+    var anyEnabled: Bool { !order.isEmpty }
+    var needsCPU: Bool { order.contains { $0.isCPU } }
+    var needsMemory: Bool { order.contains { $0.isMemory } }
+    var needsNetwork: Bool { order.contains(.network) }
 }
 
 // MARK: - 采样范围

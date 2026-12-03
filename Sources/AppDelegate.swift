@@ -26,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         interval = Preferences.interval
         components = Preferences.statusComponents
+        // 把旧版布尔开关迁移成新的顺序数组并落盘
+        Preferences.setStatusComponents(components)
 
         setupMainMenu()
 

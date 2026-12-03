@@ -8,7 +8,6 @@ enum StatusBarRenderer {
         static let height: CGFloat = 18
         static let padding: CGFloat = 5
         static let gap: CGFloat = 5
-        static let groupGap: CGFloat = 8
 
         static let cpuText: CGFloat = 46
         static let cpuSparkline: CGFloat = 34
@@ -19,57 +18,27 @@ enum StatusBarRenderer {
         static let fallback: CGFloat = 24
     }
 
-    private enum Segment {
-        case cpuText
-        case cpuSparkline
-        case cpuCores
-        case memoryText
-        case memorySparkline
-        case network
-
-        var width: CGFloat {
-            switch self {
-            case .cpuText: return Layout.cpuText
-            case .cpuSparkline: return Layout.cpuSparkline
-            case .cpuCores: return Layout.cpuCores
-            case .memoryText: return Layout.memoryText
-            case .memorySparkline: return Layout.memorySparkline
-            case .network: return Layout.network
-            }
+    private static func width(of kind: StatusComponentKind) -> CGFloat {
+        switch kind {
+        case .cpuText: return Layout.cpuText
+        case .cpuSparkline: return Layout.cpuSparkline
+        case .cpuCores: return Layout.cpuCores
+        case .memoryText: return Layout.memoryText
+        case .memorySparkline: return Layout.memorySparkline
+        case .network: return Layout.network
         }
-
-        var group: Int {
-            switch self {
-            case .cpuText, .cpuSparkline, .cpuCores: return 0
-            case .memoryText, .memorySparkline: return 1
-            case .network: return 2
-            }
-        }
-    }
-
-    private static func segments(for components: StatusComponents) -> [Segment] {
-        var result: [Segment] = []
-        if components.cpuText { result.append(.cpuText) }
-        if components.cpuSparkline { result.append(.cpuSparkline) }
-        if components.cpuCores { result.append(.cpuCores) }
-        if components.memoryText { result.append(.memoryText) }
-        if components.memorySparkline { result.append(.memorySparkline) }
-        if components.network { result.append(.network) }
-        return result
     }
 
     static func width(for components: StatusComponents) -> CGFloat {
-        let items = segments(for: components)
-        guard !items.isEmpty else { return Layout.fallback }
+        let order = components.order
+        guard !order.isEmpty else { return Layout.fallback }
 
-        var width = Layout.padding * 2
-        for (index, item) in items.enumerated() {
-            if index > 0 {
-                width += items[index - 1].group == item.group ? Layout.gap : Layout.groupGap
-            }
-            width += item.width
+        var total = Layout.padding * 2
+        for (index, kind) in order.enumerated() {
+            if index > 0 { total += Layout.gap }
+            total += width(of: kind)
         }
-        return ceil(width)
+        return ceil(total)
     }
 
     static func image(
@@ -133,19 +102,18 @@ enum StatusBarRenderer {
         ink: NSColor,
         in bounds: NSRect
     ) {
-        let items = segments(for: components)
-        guard !items.isEmpty else {
+        let order = components.order
+        guard !order.isEmpty else {
             drawFallback(ink: ink, in: bounds)
             return
         }
 
         var x = Layout.padding
-        for (index, item) in items.enumerated() {
-            if index > 0 {
-                x += items[index - 1].group == item.group ? Layout.gap : Layout.groupGap
-            }
-            let rect = NSRect(x: x, y: 0, width: item.width, height: bounds.height)
-            switch item {
+        for (index, kind) in order.enumerated() {
+            if index > 0 { x += Layout.gap }
+            let itemWidth = width(of: kind)
+            let rect = NSRect(x: x, y: 0, width: itemWidth, height: bounds.height)
+            switch kind {
             case .cpuText:
                 drawMetric(
                     label: "CPU",
@@ -169,7 +137,7 @@ enum StatusBarRenderer {
             case .network:
                 drawNetwork(snapshot?.network, in: rect, ink: ink)
             }
-            x += item.width
+            x += itemWidth
         }
     }
 

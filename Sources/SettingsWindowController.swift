@@ -70,7 +70,7 @@ final class SettingsViewController: NSViewController {
     private let previewView = StatusPreviewView()
     private let countLabel = makeLabel("", size: 10, color: .tertiaryLabelColor, mono: true)
     private let intervalButton = NSPopUpButton()
-    private var checkboxes: [Int: NSButton] = [:]
+    private let board = ComponentBoardView()
     private var rootStack: NSStackView!
 
     init(components: StatusComponents, interval: Double) {
@@ -88,8 +88,7 @@ final class SettingsViewController: NSViewController {
 
         let header = makeHeader()
         let preview = makePreviewSection()
-        let sectionTitle = makeLabel("状态栏组件", size: 11, weight: .semibold, color: .labelColor)
-        let checkboxList = makeCheckboxList()
+        let boardSection = makeBoardSection()
         let separator = HairlineView()
         separator.heightAnchor.constraint(equalToConstant: 1).isActive = true
         let intervalSection = makeIntervalSection()
@@ -97,7 +96,7 @@ final class SettingsViewController: NSViewController {
         let footer = makeFooter()
 
         rootStack = vStack(
-            [header, preview, sectionTitle, checkboxList, separator, intervalSection, note, footer],
+            [header, preview, boardSection, separator, intervalSection, note, footer],
             spacing: 12,
             alignment: .leading
         )
@@ -112,7 +111,6 @@ final class SettingsViewController: NSViewController {
         }
 
         view = root
-        syncControls()
         updatePreview()
     }
 
@@ -150,30 +148,17 @@ final class SettingsViewController: NSViewController {
         return vStack([titleRow, card], spacing: 6)
     }
 
-    private func makeCheckboxList() -> NSView {
-        let items: [(String, String)] = [
-            ("CPU 百分比", "显示 CPU 总占用百分比"),
-            ("CPU 折线图", "显示最近 30 次采样的 CPU 波动"),
-            ("CPU 核心柱状图", "显示所有核心的并列占用柱"),
-            ("内存压力百分比", "内存压力 =（联动 + 压缩 + Swap）/ 总内存"),
-            ("内存压力折线图", "显示最近 30 次采样的内存压力波动"),
-            ("网络上行 / 下行", "上下两行显示 ↑ 上行、↓ 下行速率"),
-        ]
+    private func makeBoardSection() -> NSView {
+        let title = makeLabel("状态栏组件", size: 11, weight: .semibold, color: .labelColor)
+        let hint = makeLabel("拖动排序 · 顺序即状态栏从左到右", size: 9, color: .tertiaryLabelColor)
+        let titleRow = hStack([title, flexibleSpacer(), hint], spacing: 6)
 
-        var rows: [NSView] = []
-        for (index, item) in items.enumerated() {
-            let button = NSButton(checkboxWithTitle: item.0, target: self, action: #selector(checkboxChanged(_:)))
-            button.tag = index
-            button.font = .systemFont(ofSize: 12)
-            button.alignment = .left
-            button.imagePosition = .imageLeading
-            button.toolTip = item.1
-            button.translatesAutoresizingMaskIntoConstraints = false
-            button.heightAnchor.constraint(equalToConstant: 22).isActive = true
-            checkboxes[index] = button
-            rows.append(button)
+        board.onComponentsChanged = { [weak self] components in
+            self?.handleBoardChange(components)
         }
-        return vStack(rows, spacing: 6, alignment: .leading)
+        board.setComponents(components)
+
+        return vStack([titleRow, board], spacing: 8)
     }
 
     private func makeIntervalSection() -> NSView {
@@ -250,54 +235,17 @@ final class SettingsViewController: NSViewController {
     }
 
     private var enabledCount: Int {
-        var count = 0
-        if components.cpuText { count += 1 }
-        if components.cpuSparkline { count += 1 }
-        if components.cpuCores { count += 1 }
-        if components.memoryText { count += 1 }
-        if components.memorySparkline { count += 1 }
-        if components.network { count += 1 }
-        return count
+        components.order.count
     }
 
-    // MARK: 控件同步
-
-    private func syncControls() {
-        let states: [Bool] = [
-            components.cpuText,
-            components.cpuSparkline,
-            components.cpuCores,
-            components.memoryText,
-            components.memorySparkline,
-            components.network,
-        ]
-        for (index, value) in states.enumerated() {
-            checkboxes[index]?.state = value ? .on : .off
-        }
-        intervalButton.selectItem(withTag: Int(interval.rounded()))
-    }
-
-    private func componentsFromControls() -> StatusComponents {
-        func isOn(_ index: Int) -> Bool {
-            checkboxes[index]?.state == .on
-        }
-        return StatusComponents(
-            cpuText: isOn(0),
-            cpuSparkline: isOn(1),
-            cpuCores: isOn(2),
-            memoryText: isOn(3),
-            memorySparkline: isOn(4),
-            network: isOn(5)
-        )
-    }
-
-    // MARK: 交互
-
-    @objc private func checkboxChanged(_ sender: NSButton) {
-        components = componentsFromControls()
+    private func handleBoardChange(_ components: StatusComponents) {
+        guard self.components != components else { return }
+        self.components = components
         onComponentsChanged?(components)
         updatePreview()
     }
+
+    // MARK: 交互
 
     @objc private func intervalChanged(_ sender: NSPopUpButton) {
         let value = Double(sender.selectedItem?.tag ?? 1)
@@ -308,7 +256,8 @@ final class SettingsViewController: NSViewController {
     @objc private func resetDefaults() {
         components = .standard
         interval = 1
-        syncControls()
+        board.setComponents(components)
+        intervalButton.selectItem(withTag: 1)
         onComponentsChanged?(components)
         onIntervalChanged?(interval)
         updatePreview()

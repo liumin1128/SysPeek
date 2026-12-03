@@ -113,8 +113,13 @@ private func renderPanel(_ data: PreviewData, to path: String, appearance: NSApp
     print("面板预览已写入  \(path)  (\(Int(size.width))×\(Int(size.height)) @2x)")
 }
 
-private func renderSettings(_ data: PreviewData, to path: String, appearance: NSAppearance.Name?) throws {
-    let controller = SettingsViewController(components: .standard, interval: 1)
+private func renderSettings(
+    _ data: PreviewData,
+    to path: String,
+    appearance: NSAppearance.Name?,
+    components: StatusComponents
+) throws {
+    let controller = SettingsViewController(components: components, interval: 1)
     controller.updateData(
         snapshot: data.snapshot,
         cpuHistory: data.cpuHistory,
@@ -210,7 +215,10 @@ if previewFlags.contains(where: { arguments.contains($0) }) {
             var appearance: NSAppearance.Name?
             if arguments.contains("--light") { appearance = .aqua }
             if arguments.contains("--dark") { appearance = .darkAqua }
-            try renderSettings(data, to: arguments[index + 1], appearance: appearance)
+            let components = arguments.contains("--mixed")
+                ? StatusComponents(order: [.cpuText, .cpuSparkline, .memoryText, .network])
+                : .standard
+            try renderSettings(data, to: arguments[index + 1], appearance: appearance, components: components)
         }
         if let index = arguments.firstIndex(of: "--render-status"), index + 1 < arguments.count {
             try renderStatusStrip(data, to: arguments[index + 1])

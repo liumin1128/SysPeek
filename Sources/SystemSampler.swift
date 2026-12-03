@@ -18,6 +18,7 @@ final class SystemSampler {
     }
 
     private var previousTicks: [CPUTicks] = []
+    private var lastCPUSampleTime: TimeInterval = -.infinity
     private var previousNet: [String: NetCounters] = [:]
     private var previousNetTime: TimeInterval?
     private var previousProcessTimes: [pid_t: UInt64] = [:]
@@ -51,26 +52,45 @@ final class SystemSampler {
 
     // MARK: - 对外采样入口
 
-    func sample(includeProcesses: Bool = true) -> Snapshot {
+    func sample(options: SampleOptions) -> Snapshot {
         let now = ProcessInfo.processInfo.systemUptime
         var snapshot = Snapshot()
         snapshot.date = Date()
         snapshot.uptime = now
 
-        if let cpu = sampleCPU() {
-            snapshot.cpu = cpu.total
-            snapshot.cpuUser = cpu.user
-            snapshot.cpuSystem = cpu.system
-            snapshot.perCore = cpu.cores
-            snapshot.coreCount = cpu.cores.count
+        if options.cpu {
+            if let cpu = sampleCPU(now: now) {
+                snapshot.cpu = cpu.total
+                snapshot.cpuUser = cpu.user
+                snapshot.cpuSystem = cpu.system
+                snapshot.perCore = cpu.cores
+                snapshot.coreCount = cpu.cores.count
+            }
+        } else {
+            previousTicks = []
+            lastCPUSampleTime = -.infinity
         }
 
-        snapshot.memory = sampleMemory()
-        snapshot.disk = sampleDisk()
-        snapshot.network = sampleNetwork(now: now)
-        snapshot.load = sampleLoad()
+        if options.load {
+            snapshot.load = sampleLoad()
+        }
 
-        if includeProcesses, now - lastProcessScan >= processScanInterval - 0.25 {
+        if options.memory {
+            snapshot.memory = sampleMemory()
+        }
+
+        if options.disk {
+            snapshot.disk = sampleDisk()
+        }
+
+        if options.network {
+            snapshot.network = sampleNetwork(now: now)
+        } else {
+            previousNet = [:]
+            previousNetTime = nil
+        }
+
+        if options.processes, now - lastProcessScan >= processScanInterval - 0.25 {
             scanProcesses(now: now)
             lastProcessScan = now
         }
@@ -115,11 +135,14 @@ final class SystemSampler {
         return ticks
     }
 
-    private func sampleCPU() -> (total: Double, user: Double, system: Double, cores: [Double])? {
+    private func sampleCPU(now: TimeInterval) -> (total: Double, user: Double, system: Double, cores: [Double])? {
         guard let ticks = readCPUTicks() else { return nil }
+        let gap = now - lastCPUSampleTime
+        lastCPUSampleTime = now
         defer { previousTicks = ticks }
 
-        guard previousTicks.count == ticks.count else {
+        // 首次采样、CPU 组件被临时关闭后重新开启时，旧 tick 已过期，先做一次基线。
+        guard previousTicks.count == ticks.count, gap < 5 else {
             return (0, 0, 0, Array(repeating: 0, count: ticks.count))
         }
 
@@ -222,6 +245,9 @@ final class SystemSampler {
     }
 
     private func sampleNetwork(now: TimeInterval) -> NetworkStats {
+        if let last = previousNetTime, now - last > 5 {
+            previousNet = [:]
+        }
         let counters = readNetworkCounters()
         defer {
             previousNet = counters

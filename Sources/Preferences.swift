@@ -1,32 +1,64 @@
 import Foundation
 
 enum Preferences {
-    private static let intervalKey = "refreshInterval"
-    private static let modeKey = "displayMode"
+    private enum Key {
+        static let interval = "refreshInterval"
+        static let cpuText = "status.cpuText"
+        static let cpuSparkline = "status.cpuSparkline"
+        static let cpuCores = "status.cpuCores"
+        static let memoryText = "status.memoryText"
+        static let memorySparkline = "status.memorySparkline"
+        static let network = "status.network"
+    }
 
     static func register() {
         UserDefaults.standard.register(defaults: [
-            intervalKey: 1.0,
-            modeKey: DisplayMode.graph.rawValue,
+            Key.interval: 1.0,
+            Key.cpuText: true,
+            Key.cpuSparkline: true,
+            Key.cpuCores: true,
+            Key.memoryText: true,
+            Key.memorySparkline: true,
+            Key.network: true,
         ])
     }
 
+    // MARK: 刷新间隔
+
     static var interval: Double {
-        let value = UserDefaults.standard.double(forKey: intervalKey)
+        let value = UserDefaults.standard.double(forKey: Key.interval)
         return [1.0, 2.0, 5.0].contains(value) ? value : 1.0
     }
 
     static func setInterval(_ value: Double) {
-        UserDefaults.standard.set(value, forKey: intervalKey)
+        UserDefaults.standard.set(value, forKey: Key.interval)
     }
 
-    static var mode: DisplayMode {
-        let raw = UserDefaults.standard.string(forKey: modeKey) ?? ""
-        return DisplayMode(rawValue: raw) ?? .graph
+    // MARK: 状态栏组件
+
+    static var statusComponents: StatusComponents {
+        let defaults = UserDefaults.standard
+        func flag(_ key: String, fallback: Bool) -> Bool {
+            (defaults.object(forKey: key) as? Bool) ?? fallback
+        }
+        return StatusComponents(
+            cpuText: flag(Key.cpuText, fallback: true),
+            cpuSparkline: flag(Key.cpuSparkline, fallback: true),
+            cpuCores: flag(Key.cpuCores, fallback: true),
+            memoryText: flag(Key.memoryText, fallback: true),
+            memorySparkline: flag(Key.memorySparkline, fallback: true),
+            network: flag(Key.network, fallback: true)
+        )
     }
 
-    static func setMode(_ mode: DisplayMode) {
-        UserDefaults.standard.set(mode.rawValue, forKey: modeKey)
+    static func setStatusComponents(_ components: StatusComponents) {
+        let defaults = UserDefaults.standard
+        defaults.set(components.cpuText, forKey: Key.cpuText)
+        defaults.set(components.cpuSparkline, forKey: Key.cpuSparkline)
+        defaults.set(components.cpuCores, forKey: Key.cpuCores)
+        defaults.set(components.memoryText, forKey: Key.memoryText)
+        defaults.set(components.memorySparkline, forKey: Key.memorySparkline)
+        defaults.set(components.network, forKey: Key.network)
     }
 }
 

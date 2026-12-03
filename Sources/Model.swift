@@ -1,18 +1,40 @@
 import Foundation
 
-// MARK: - 菜单栏显示模式
+// MARK: - 状态栏组件开关
 
-enum DisplayMode: String, CaseIterable {
-    case graph
-    case text
-    case icon
+struct StatusComponents: Equatable {
+    var cpuText = true
+    var cpuSparkline = true
+    var cpuCores = true
+    var memoryText = true
+    var memorySparkline = true
+    var network = true
 
-    var title: String {
-        switch self {
-        case .graph: return "迷你图表"
-        case .text: return "百分比"
-        case .icon: return "仅图标"
-        }
+    static let standard = StatusComponents()
+
+    var anyEnabled: Bool {
+        cpuText || cpuSparkline || cpuCores || memoryText || memorySparkline || network
+    }
+
+    var needsCPU: Bool { cpuText || cpuSparkline || cpuCores }
+    var needsMemory: Bool { memoryText || memorySparkline }
+    var needsNetwork: Bool { network }
+}
+
+// MARK: - 采样范围
+
+/// 每一轮实际需要访问哪些系统 API。
+/// 面板关闭时按状态栏组件裁剪；面板打开时全量采样供详细面板使用。
+struct SampleOptions {
+    var cpu = false
+    var memory = false
+    var disk = false
+    var network = false
+    var processes = false
+    var load = false
+
+    var isEmpty: Bool {
+        !cpu && !memory && !disk && !network && !processes && !load
     }
 }
 
@@ -47,6 +69,14 @@ struct MemoryStats {
     }
     var free: UInt64 {
         total > used + cached ? total - used - cached : 0
+    }
+
+    /// 内存压力：不可轻易回收的内存 + 已换出内存占总内存的比例。
+    /// 与 Activity Monitor 的“已用内存”不同，缓存和应用匿名页不计入压力。
+    var pressure: Double {
+        guard total > 0 else { return 0 }
+        let bytes = Double(wired) + Double(compressed) + Double(swapUsed)
+        return min(1, max(0, bytes / Double(total)))
     }
 }
 
@@ -92,11 +122,6 @@ struct Snapshot {
 enum Fmt {
     static func percent(_ fraction: Double) -> String {
         "\(Int((max(0, fraction) * 100).rounded()))%"
-    }
-
-    /// 菜单栏专用：固定 3 位，避免数字位数变化导致图标宽度抖动
-    static func menuPercent(_ fraction: Double) -> String {
-        String(format: "%3d%%", Int((max(0, fraction) * 100).rounded()))
     }
 
     static func bytes(_ value: UInt64) -> String {
@@ -145,6 +170,21 @@ enum Fmt {
             return String(format: "%.0f KB/s", v / 1_000)
         }
         return String(format: "%.0f B/s", v)
+    }
+
+    /// 状态栏网络小字专用，尽量短
+    static func compactRate(_ bytesPerSecond: Double) -> String {
+        let v = max(0, bytesPerSecond)
+        if v >= 1_000_000_000 {
+            return String(format: "%.1fG/s", v / 1_000_000_000)
+        }
+        if v >= 1_000_000 {
+            return String(format: "%.1fM/s", v / 1_000_000)
+        }
+        if v >= 1_000 {
+            return String(format: "%.0fK/s", v / 1_000)
+        }
+        return String(format: "%.0fB/s", v)
     }
 
     static func load(_ values: [Double]) -> String {

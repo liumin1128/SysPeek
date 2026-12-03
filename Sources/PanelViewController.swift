@@ -3,8 +3,7 @@ import AppKit
 /// 菜单栏弹出的监控面板。
 final class PanelViewController: NSViewController {
 
-    var onIntervalChange: ((Double) -> Void)?
-    var onDisplayModeChange: ((DisplayMode) -> Void)?
+    var onOpenSettings: (() -> Void)?
     var onQuit: (() -> Void)?
 
     private let width: CGFloat = 344
@@ -34,9 +33,7 @@ final class PanelViewController: NSViewController {
     private let downLabel = makeLabel("↓ —", size: 10.5, color: Palette.down, mono: true)
     private let upLabel = makeLabel("↑ —", size: 10.5, color: Palette.up, mono: true)
 
-    private let intervalButton = NSPopUpButton()
-    private let modeButton = NSPopUpButton()
-
+    private let refreshLabel = makeLabel("每 1 秒刷新", size: 10, color: .tertiaryLabelColor, mono: true)
     private var rootStack: NSStackView!
 
     // MARK: - 生命周期
@@ -99,7 +96,7 @@ final class PanelViewController: NSViewController {
         let loadRow = hStack([loadLabel, flexibleSpacer(), splitLabel], spacing: 6)
 
         let flame = makeSymbol("flame.fill", size: 9, color: .systemOrange)
-        let topRow = hStack([flame, topCPULabel], spacing: 4)
+        let topRow = hStack([flame, topCPULabel, flexibleSpacer()], spacing: 4)
 
         return vStack([titleRow, cpuSpark, coreBars, loadRow, topRow], spacing: 7)
     }
@@ -158,33 +155,17 @@ final class PanelViewController: NSViewController {
     }
 
     private func makeFooter() -> NSView {
-        let refreshTitle = makeLabel("刷新", size: 10, color: .tertiaryLabelColor)
-
-        intervalButton.addItems(withTitles: ["1 秒", "2 秒", "5 秒"])
-        intervalButton.item(at: 0)?.tag = 1
-        intervalButton.item(at: 1)?.tag = 2
-        intervalButton.item(at: 2)?.tag = 5
-        intervalButton.selectItem(withTag: 1)
-        intervalButton.controlSize = .small
-        intervalButton.font = .systemFont(ofSize: 10)
-        intervalButton.bezelStyle = .rounded
-        intervalButton.target = self
-        intervalButton.action = #selector(intervalChanged(_:))
-        intervalButton.toolTip = "状态栏刷新频率"
-
-        let modeTitle = makeLabel("显示", size: 10, color: .tertiaryLabelColor)
-        modeButton.addItems(withTitles: DisplayMode.allCases.map(\.title))
-        for (index, mode) in DisplayMode.allCases.enumerated() {
-            modeButton.item(at: index)?.tag = index
-            modeButton.item(at: index)?.representedObject = mode.rawValue
-        }
-        modeButton.selectItem(withTag: 0)
-        modeButton.controlSize = .small
-        modeButton.font = .systemFont(ofSize: 10)
-        modeButton.bezelStyle = .rounded
-        modeButton.target = self
-        modeButton.action = #selector(modeChanged(_:))
-        modeButton.toolTip = "菜单栏显示方式"
+        let settingsButton = NSButton(title: "设置", target: self, action: #selector(settingsTapped))
+        settingsButton.isBordered = false
+        settingsButton.font = .systemFont(ofSize: 10.5, weight: .medium)
+        settingsButton.contentTintColor = .secondaryLabelColor
+        settingsButton.image = NSImage(
+            systemSymbolName: "gearshape",
+            accessibilityDescription: "设置"
+        )?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium))
+        settingsButton.imagePosition = .imageLeading
+        settingsButton.imageHugsTitle = true
+        settingsButton.toolTip = "状态栏组件与刷新设置"
 
         let quitButton = NSButton()
         quitButton.translatesAutoresizingMaskIntoConstraints = false
@@ -200,16 +181,7 @@ final class PanelViewController: NSViewController {
         quitButton.widthAnchor.constraint(equalToConstant: 22).isActive = true
         quitButton.heightAnchor.constraint(equalToConstant: 20).isActive = true
 
-        let version = makeLabel("v1.0", size: 9, color: .tertiaryLabelColor, mono: true)
-
-        let footer = hStack([
-            refreshTitle, intervalButton,
-            makeLabel("·", size: 10, color: .tertiaryLabelColor),
-            modeTitle, modeButton,
-            flexibleSpacer(),
-            version, quitButton,
-        ], spacing: 5)
-        return footer
+        return hStack([refreshLabel, flexibleSpacer(), settingsButton, quitButton], spacing: 8)
     }
 
     private func makeCard(_ content: NSView) -> CardView {
@@ -267,7 +239,7 @@ final class PanelViewController: NSViewController {
         wiredLegend.stringValue = Fmt.bytes(memory.wired)
         compressedLegend.stringValue = Fmt.bytes(memory.compressed)
         cachedLegend.stringValue = Fmt.bytes(memory.cached)
-        swapLabel.stringValue = "交换 \(Fmt.bytes(memory.swapUsed))"
+        swapLabel.stringValue = "交换 \(Fmt.bytes(memory.swapUsed)) · 压力 \(Fmt.percent(memory.pressure))"
         if let top = snapshot.topMemory.first {
             topMemoryLabel.stringValue = "最大 \(displayName(top.name)) · \(Fmt.bytes(top.memory))"
         } else {
@@ -294,28 +266,14 @@ final class PanelViewController: NSViewController {
 
     // MARK: - 控件同步
 
-    func selectInterval(_ seconds: Double) {
-        intervalButton.selectItem(withTag: Int(seconds.rounded()))
-    }
-
-    func selectDisplayMode(_ mode: DisplayMode) {
-        if let index = DisplayMode.allCases.firstIndex(of: mode) {
-            modeButton.selectItem(at: index)
-        }
+    func setRefreshLabel(_ seconds: Double) {
+        refreshLabel.stringValue = "每 \(Int(seconds)) 秒刷新"
     }
 
     // MARK: - 交互
 
-    @objc private func intervalChanged(_ sender: NSPopUpButton) {
-        let tag = sender.selectedItem?.tag ?? 1
-        onIntervalChange?(Double(tag))
-    }
-
-    @objc private func modeChanged(_ sender: NSPopUpButton) {
-        let index = max(0, sender.indexOfSelectedItem)
-        let modes = DisplayMode.allCases
-        guard index < modes.count else { return }
-        onDisplayModeChange?(modes[index])
+    @objc private func settingsTapped() {
+        onOpenSettings?()
     }
 
     @objc private func quitTapped() {

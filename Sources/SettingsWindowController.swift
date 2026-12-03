@@ -182,7 +182,7 @@ final class SettingsViewController: NSViewController {
     }
 
     private func makeNote() -> NSView {
-        let note = NSTextField(wrappingLabelWithString: "刷新间隔同时是系统 API 的采样频率；面板关闭时，未启用的组件不采样，全部关闭则完全停止。面板打开时会全量采样供详情面板使用。折线图按窗口峰值自适应，低负载时也能看到波动。全部关闭后状态栏保留静态入口图标。")
+        let note = NSTextField(wrappingLabelWithString: "刷新间隔同时是系统 API 的采样频率；面板关闭时，未启用的组件不采样，全部关闭则完全停止。面板打开时会全量采样供详情面板使用。CPU 折线按窗口峰值自适应；内存折线固定 0–100%，和文字数值一致。全部关闭后状态栏保留静态入口图标。")
         note.font = .systemFont(ofSize: 10)
         note.textColor = .tertiaryLabelColor
         note.maximumNumberOfLines = 0

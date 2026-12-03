@@ -15,7 +15,7 @@ enum StatusComponentKind: String, CaseIterable, Hashable {
         case .cpuText: return "CPU 百分比"
         case .cpuSparkline: return "CPU 折线"
         case .cpuCores: return "CPU 核心柱"
-        case .memoryText: return "内存压力"
+        case .memoryText: return "内存占用"
         case .memorySparkline: return "内存折线"
         case .network: return "网络速率"
         }

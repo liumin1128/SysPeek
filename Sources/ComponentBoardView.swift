@@ -52,7 +52,7 @@ private enum ComponentPreviewData {
 
     static let memoryHistory: [Double] = (0..<30).map { index in
         let t = Double(index) / 29
-        return 0.09 + sin(t * Double.pi * 2.6) * 0.012
+        return 0.46 + sin(t * Double.pi * 2.6) * 0.035
     }
 }
 

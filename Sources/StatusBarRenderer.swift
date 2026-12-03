@@ -128,12 +128,13 @@ enum StatusBarRenderer {
             case .memoryText:
                 drawMetric(
                     label: "MEM",
-                    value: snapshot.map { Fmt.percent($0.memory.pressure) } ?? "—",
+                    value: snapshot.map { Fmt.percent($0.memory.usage) } ?? "—",
                     in: rect,
                     ink: ink
                 )
             case .memorySparkline:
-                drawSparkline(values: memoryHistory, in: rect.insetBy(dx: 0, dy: 2), ink: ink)
+                // 内存使用率用固定 0–100% 比例，曲线高度和文字数值一致
+                drawSparkline(values: memoryHistory, in: rect.insetBy(dx: 0, dy: 2), ink: ink, fixedMax: 1.0)
             case .network:
                 drawNetwork(snapshot?.network, in: rect, ink: ink)
             }
@@ -168,7 +169,12 @@ enum StatusBarRenderer {
         )
     }
 
-    private static func drawSparkline(values: [Double], in rect: NSRect, ink: NSColor) {
+    private static func drawSparkline(
+        values: [Double],
+        in rect: NSRect,
+        ink: NSColor,
+        fixedMax: Double? = nil
+    ) {
         let baseline = NSBezierPath()
         baseline.move(to: NSPoint(x: rect.minX, y: rect.minY + 0.5))
         baseline.line(to: NSPoint(x: rect.maxX, y: rect.minY + 0.5))
@@ -187,9 +193,14 @@ enum StatusBarRenderer {
             return
         }
 
-        // 以当前窗口峰值自适应，低负载时也能看出“波动”
-        let peak = max(samples.max() ?? 0, 0.03)
-        let scale = min(1.0, max(0.08, peak * 1.25))
+        // CPU 折线按当前窗口峰值自适应；内存使用率由调用方指定固定 0–100% 比例
+        let scale: Double
+        if let fixedMax {
+            scale = max(0.01, fixedMax)
+        } else {
+            let peak = max(samples.max() ?? 0, 0.03)
+            scale = min(1.0, max(0.08, peak * 1.25))
+        }
         let step = rect.width / CGFloat(samples.count - 1)
 
         var points: [NSPoint] = []

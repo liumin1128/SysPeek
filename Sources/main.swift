@@ -25,7 +25,7 @@ private func collectPreviewData() -> PreviewData {
     return PreviewData(
         snapshot: snapshot,
         cpuHistory: demoHistory(endingAt: snapshot.cpu, relativeAmplitude: 0.65),
-        memoryHistory: demoHistory(endingAt: snapshot.memory.pressure, relativeAmplitude: 0.35)
+        memoryHistory: demoHistory(endingAt: snapshot.memory.usage, relativeAmplitude: 0.08)
     )
 }
 

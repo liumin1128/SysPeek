@@ -137,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         button.imagePosition = .imageOnly
         button.imageScaling = .scaleProportionallyDown
         button.title = ""
-        button.toolTip = "SysPeek · 左键查看详情 · 右键更多设置\nMEM 文本显示内存压力"
+        button.toolTip = "SysPeek · 左键查看详情 · 右键更多设置\nMEM 文本显示内存使用率"
         button.setAccessibilityLabel("SysPeek 系统监控")
         button.setAccessibilityHelp("左键打开监控面板，右键打开菜单")
 
@@ -239,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
         if options.memory {
-            memoryHistory.append(snapshot.memory.pressure)
+            memoryHistory.append(snapshot.memory.usage)
             if memoryHistory.count > 120 {
                 memoryHistory.removeFirst(memoryHistory.count - 120)
             }

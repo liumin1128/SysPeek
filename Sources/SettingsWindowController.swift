@@ -4,13 +4,20 @@ final class SettingsWindowController: NSWindowController {
 
     var onComponentsChanged: ((StatusComponents) -> Void)?
     var onIntervalChanged: ((Double) -> Void)?
+#if !APP_STORE
+    var onRankingsChanged: ((RankingOptions) -> Void)?
+#endif
 
     private let settingsViewController: SettingsViewController
 
-    init(components: StatusComponents, interval: Double) {
-        let controller = SettingsViewController(components: components, interval: interval)
+    init(components: StatusComponents, interval: Double, rankings: RankingOptions) {
+        let controller = SettingsViewController(
+            components: components,
+            interval: interval,
+            rankings: rankings
+        )
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 500),
+            contentRect: NSRect(x: 0, y: 0, width: 380, height: 620),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -31,6 +38,11 @@ final class SettingsWindowController: NSWindowController {
         controller.onIntervalChanged = { [weak self] value in
             self?.onIntervalChanged?(value)
         }
+#if !APP_STORE
+        controller.onRankingsChanged = { [weak self] value in
+            self?.onRankingsChanged?(value)
+        }
+#endif
     }
 
     required init?(coder: NSCoder) { nil }
@@ -57,49 +69,65 @@ final class SettingsViewController: NSViewController {
 
     var onComponentsChanged: ((StatusComponents) -> Void)?
     var onIntervalChanged: ((Double) -> Void)?
+#if !APP_STORE
+    var onRankingsChanged: ((RankingOptions) -> Void)?
+#endif
 
     private let pageWidth: CGFloat = 380
     private let contentWidth: CGFloat = 344
 
     private var components: StatusComponents
     private var interval: Double
+    private var rankings: RankingOptions
     private var snapshot: Snapshot?
     private var cpuHistory: [Double] = []
     private var memoryHistory: [Double] = []
 
     private let previewView = StatusPreviewView()
+    private let previewCanvas = StatusBarRenderer.Canvas()
     private let countLabel = makeLabel("", size: 10, color: .tertiaryLabelColor, mono: true)
     private let intervalButton = NSPopUpButton()
     private let board = ComponentBoardView()
     private var rootStack: NSStackView!
 
-    init(components: StatusComponents, interval: Double) {
+#if !APP_STORE
+    private let rankingToggle = NSButton()
+    private let rankingLimitButton = NSPopUpButton()
+#endif
+
+    init(components: StatusComponents, interval: Double, rankings: RankingOptions) {
         self.components = components
         self.interval = interval
+        self.rankings = rankings
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { nil }
 
     override func loadView() {
-        let root = SettingsBackgroundView(frame: NSRect(x: 0, y: 0, width: pageWidth, height: 500))
+        let root = SettingsBackgroundView(frame: NSRect(x: 0, y: 0, width: pageWidth, height: 620))
         root.translatesAutoresizingMaskIntoConstraints = false
         root.widthAnchor.constraint(equalToConstant: pageWidth).isActive = true
 
-        let header = makeHeader()
-        let preview = makePreviewSection()
-        let boardSection = makeBoardSection()
-        let separator = HairlineView()
-        separator.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        let intervalSection = makeIntervalSection()
-        let note = makeNote()
-        let footer = makeFooter()
+        var sections: [NSView] = [
+            makeHeader(),
+            makePreviewSection(),
+            makeBoardSection(),
+            HairlineView(),
+        ]
+#if !APP_STORE
+        sections.append(makeRankingSection())
+        sections.append(HairlineView())
+#endif
+        sections.append(makeIntervalSection())
+        sections.append(makeNote())
+        sections.append(makeFooter())
 
-        rootStack = vStack(
-            [header, preview, boardSection, separator, intervalSection, note, footer],
-            spacing: 12,
-            alignment: .leading
-        )
+        for separator in sections where separator is HairlineView {
+            separator.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        }
+
+        rootStack = vStack(sections, spacing: 12, alignment: .leading)
         root.addSubview(rootStack)
         NSLayoutConstraint.activate([
             rootStack.topAnchor.constraint(equalTo: root.topAnchor, constant: 18),
@@ -124,7 +152,11 @@ final class SettingsViewController: NSViewController {
     private func makeHeader() -> NSView {
         let badge = BadgeView(symbol: "slider.horizontal.3")
         let title = makeLabel("状态栏设置", size: 15, weight: .semibold, color: .labelColor)
-        let subtitle = makeLabel("自由组合菜单栏组件，状态栏未启用项不采样", size: 10, color: .secondaryLabelColor)
+#if APP_STORE
+        let subtitle = makeLabel("状态栏组件；未启用项不采样", size: 10, color: .secondaryLabelColor)
+#else
+        let subtitle = makeLabel("状态栏组件与进程排行；未启用项不采样", size: 10, color: .secondaryLabelColor)
+#endif
         let textStack = vStack([title, subtitle], spacing: 2, alignment: .leading)
         return hStack([badge, textStack, flexibleSpacer()], spacing: 10)
     }
@@ -162,6 +194,45 @@ final class SettingsViewController: NSViewController {
         return vStack([titleRow, board, note], spacing: 6)
     }
 
+#if !APP_STORE
+    private func makeRankingSection() -> NSView {
+        let title = makeLabel("主面板排行", size: 11, weight: .semibold, color: .labelColor)
+
+        rankingToggle.setButtonType(.switch)
+        rankingToggle.title = "显示 CPU / 内存进程排行"
+        rankingToggle.font = .systemFont(ofSize: 11)
+        rankingToggle.target = self
+        rankingToggle.action = #selector(rankingToggled(_:))
+        rankingToggle.state = rankings.enabled ? .on : .off
+
+        let limitLabel = makeLabel("展开行数", size: 10.5, color: .secondaryLabelColor)
+        rankingLimitButton.addItems(withTitles: RankingOptions.allowedLimits.map(String.init))
+        for (index, limit) in RankingOptions.allowedLimits.enumerated() {
+            rankingLimitButton.item(at: index)?.tag = limit
+        }
+        rankingLimitButton.selectItem(withTag: rankings.limit)
+        rankingLimitButton.controlSize = .small
+        rankingLimitButton.font = .systemFont(ofSize: 11)
+        rankingLimitButton.target = self
+        rankingLimitButton.action = #selector(rankingLimitChanged(_:))
+        rankingLimitButton.translatesAutoresizingMaskIntoConstraints = false
+        rankingLimitButton.widthAnchor.constraint(equalToConstant: 70).isActive = true
+        rankingLimitButton.isEnabled = rankings.enabled
+
+        let limitRow = hStack([limitLabel, flexibleSpacer(), rankingLimitButton], spacing: 8)
+        let hint = makeLabel("关闭后不扫描进程；打开后点击面板的「最忙 / 最大」展开", size: 9, color: .tertiaryLabelColor)
+        hint.lineBreakMode = .byWordWrapping
+        hint.maximumNumberOfLines = 2
+        hint.usesSingleLineMode = false
+        hint.preferredMaxLayoutWidth = contentWidth
+
+        let titleRow = hStack([title, flexibleSpacer()], spacing: 6)
+        let toggleRow = hStack([rankingToggle, flexibleSpacer()], spacing: 6)
+        let hintRow = hStack([hint, flexibleSpacer()], spacing: 6)
+        return vStack([titleRow, toggleRow, limitRow, hintRow], spacing: 7)
+    }
+#endif
+
     private func makeIntervalSection() -> NSView {
         let title = makeLabel("数据刷新间隔", size: 11, weight: .medium, color: .labelColor)
 
@@ -169,6 +240,7 @@ final class SettingsViewController: NSViewController {
         for (index, seconds) in [1, 2, 5].enumerated() {
             intervalButton.item(at: index)?.tag = seconds
         }
+        intervalButton.selectItem(withTag: Int(interval))
         intervalButton.controlSize = .small
         intervalButton.font = .systemFont(ofSize: 11)
         intervalButton.bezelStyle = .rounded
@@ -182,7 +254,12 @@ final class SettingsViewController: NSViewController {
     }
 
     private func makeNote() -> NSView {
-        let note = NSTextField(wrappingLabelWithString: "刷新间隔同时是系统 API 的采样频率；面板关闭时，未启用的组件不采样，全部关闭则完全停止。面板打开时会全量采样供详情面板使用。CPU 折线按窗口峰值自适应；内存折线固定 0–100%，和文字数值一致。全部关闭后状态栏保留静态入口图标。")
+#if APP_STORE
+        let text = "刷新间隔同时是系统 API 的采样频率；面板关闭时，未启用的组件不采样，全部关闭则完全停止。面板打开时按需采样，磁盘容量每 30 秒刷新一次。CPU 折线按窗口峰值自适应；内存折线固定 0–100%，和文字数值一致。全部关闭后状态栏保留静态入口图标。"
+#else
+        let text = "刷新间隔同时是系统 API 的采样频率；面板关闭时，未启用的组件不采样，全部关闭则完全停止。面板打开时按需采样：排行关闭时不读取进程，磁盘容量每 30 秒刷新一次。CPU 折线按窗口峰值自适应；内存折线固定 0–100%，和文字数值一致。全部关闭后状态栏保留静态入口图标。"
+#endif
+        let note = NSTextField(wrappingLabelWithString: text)
         note.font = .systemFont(ofSize: 10)
         note.textColor = .tertiaryLabelColor
         note.maximumNumberOfLines = 0
@@ -223,14 +300,20 @@ final class SettingsViewController: NSViewController {
     private func updatePreview() {
         guard isViewLoaded else { return }
         let enabled = enabledCount
-        countLabel.stringValue = "\(enabled) / 6 项"
-        let image = StatusBarRenderer.image(
+        setText(countLabel, "\(enabled) / 6 项")
+        let image = previewCanvas.render(
             components: components,
             snapshot: snapshot,
             cpuHistory: cpuHistory,
             memoryHistory: memoryHistory,
             ink: .white,
-            template: false
+            template: false,
+            signature: StatusBarRenderer.signature(
+                components: components,
+                snapshot: snapshot,
+                cpuHistory: cpuHistory,
+                memoryHistory: memoryHistory
+            )
         )
         previewView.image = image
     }
@@ -254,6 +337,22 @@ final class SettingsViewController: NSViewController {
         onIntervalChanged?(value)
     }
 
+#if !APP_STORE
+    @objc private func rankingToggled(_ sender: NSButton) {
+        rankings.enabled = sender.state == .on
+        rankingLimitButton.isEnabled = rankings.enabled
+        onRankingsChanged?(rankings)
+    }
+
+    @objc private func rankingLimitChanged(_ sender: NSPopUpButton) {
+        let value = sender.selectedItem?.tag ?? RankingOptions.defaultLimit
+        rankings.limit = RankingOptions.allowedLimits.contains(value)
+            ? value
+            : RankingOptions.defaultLimit
+        onRankingsChanged?(rankings)
+    }
+#endif
+
     @objc private func resetDefaults() {
         components = .standard
         interval = 1
@@ -261,6 +360,13 @@ final class SettingsViewController: NSViewController {
         intervalButton.selectItem(withTag: 1)
         onComponentsChanged?(components)
         onIntervalChanged?(interval)
+#if !APP_STORE
+        rankings = .standard
+        rankingToggle.state = .on
+        rankingLimitButton.selectItem(withTag: RankingOptions.defaultLimit)
+        rankingLimitButton.isEnabled = true
+        onRankingsChanged?(rankings)
+#endif
         updatePreview()
     }
 
@@ -310,7 +416,6 @@ final class StatusPreviewView: NSView {
         ))
     }
 }
-
 
 // MARK: - 设置窗口背景
 

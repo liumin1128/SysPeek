@@ -1,5 +1,59 @@
 # Changelog
 
+## v1.5.2
+
+- 移除局域网 IP 相关功能：面板网络卡片不再显示 LAN 行，设置页删除「网络信息」分区，删除 `NetworkInfo.swift` 和自检输出
+- 重做网络面板图形：以水平中轴为中心，上行红色 / 下行青色对向密集柱图，固定 60 个槽位
+- 数据不足时左侧补 0，空槽用中轴虚线刻度占位；刚打开面板、数据为空时柱位数量仍为 60
+- 网络卡片标题改为红色 / 青色圆点 + ↑/↓ 读数，颜色与柱图一致
+- 版本 1.5.2（build 21），发布 `SysPeek-1.5.2-macOS-arm64.zip`
+
+
+## v1.5.1
+
+- 修复状态栏位图复用时的坐标系缩放错误：复用 `NSBitmapImageRep` 时不再复用 `NSGraphicsContext`，每帧创建前把 `bitmap.size` 临时设为像素尺寸，绘制后改回点尺寸
+- 修复状态栏只显示左半边、网络速率缺单位 / 上行、CPU 折线消失的问题；直发版和 App Store 版共用同一状态栏画布
+- 新增“状态栏 50 帧内容持续变化”的位图复用基准，确认仍只分配 1 次位图
+- 版本 1.5.1（build 20），发布 `SysPeek-1.5.1-macOS-arm64.zip`
+
+
+## v1.5.0
+
+### 主面板
+
+- CPU / 内存卡片新增可展开的进程排行，点击「最忙 / 最大」行展开；默认 5 行，可在设置中选择 3 / 5 / 8 / 10
+- CPU、内存两张卡片各自独立展开；展开状态不改变扫描门槛，只决定显示行数
+- 直发版为排行行显示应用图标；图标只在展开中的行解析，后台串行队列预热，主线程只赋值
+- 磁盘 / 网络拆成两张卡片；网络新增上下行柱图和局域网 IPv4 行
+- 面板副标题在排行关闭时省略进程数；行数由 `limit` 池化，数据不足时多余行隐藏
+
+### 性能
+
+- `preferredSize` 从每个 tick 移到结构变化时；展开 / 收起、开关切换、数量变更各只重算一次高度
+- 排行关闭时完全不调用 libproc；开启时只扫描当前用户 PID，最多 8 路并行 `proc_pid_rusage`，3 轮均值 0.7–1.4 ms（上一版约 6.93 ms）
+- `proc_pidpath` 只对两个榜单最终展示的 PID 调用；首轮 7–8 次，稳定后 0–2 次（120 秒名字缓存，≤ 2 × N）
+- 首次展开排行主线程耗时约 0.3 ms；图标解析全部在后台
+- 状态栏复用 `NSBitmapImageRep` 画布，按内容指纹跳过相同帧；50 帧只新增 1 次位图分配
+- 历史缓冲 120 → 60；磁盘容量降频到 30 秒；网络计数器按接口位置优先匹配
+- 标签相同值不重复赋值；定时器容差提高到 20%（上限 0.25 秒）
+
+### 合规与双构建
+
+- 新增 `build-appstore.sh` 与 `APP_STORE=1 ./build.sh`：`-DAPP_STORE`、Hardened Runtime、App Sandbox entitlements
+- 新增 `Resources/PrivacyInfo.xcprivacy`：UserDefaults `CA92.1`、SystemBootTime `35F9.1`、DiskSpace `E174.1`；两种构建都打包
+- App Store 版在编译期整体剔除进程排行、应用图标、排行设置分区和调试 CLI；二进制中查不到 libproc 符号
+- 两种构建的登录自启从 LaunchAgent 切换到 `SMAppService.mainApp`；首次启动清理旧 plist，沙盒内失败忽略
+- `main.swift` 的自检 / 离屏预览 / 性能基准整体移入 `#if DEBUG`；直发版使用 `-DDEBUG` 保留 CLI
+- `Info.plist` 增加 `LSApplicationCategoryType = public.app-category.utilities`，版本 1.5.0（build 19；1.5.1 为 build 20）
+
+### 文档
+
+- README / TECHNICAL 更新排行、拆卡、网络柱图、局域网 IP、双构建和隐私清单说明
+- 新增 `--benchmark` 性能基准与完整验收数据
+- 更新主面板、设置页、状态栏截图
+- 发布 `SysPeek-1.5.0-macOS-arm64.zip`
+
+
 ## v1.4.13
 
 - 修复设置页在 macOS 26+ 上使用 `NSVisualEffectView` 后背景发灰、文字对比度下降的问题

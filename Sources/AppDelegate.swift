@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let panel = PanelViewController()
     private let sampler = SystemSampler()
     private let sampleQueue = DispatchQueue(label: "com.deepseek.syspeek.sampler", qos: .utility)
+    private let statusBarCanvas = StatusBarRenderer.Canvas()
 
     private var timer: Timer?
     private var latest: Snapshot?
@@ -19,7 +20,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private var interval = Preferences.interval
     private var components = Preferences.statusComponents
+#if !APP_STORE
+    private var rankings = Preferences.rankings
+#endif
     private var settingsController: SettingsWindowController?
+
+    /// 状态栏折线窗口；面板里最多显示 60 点。
+    private let historyLimit = 60
 
     // MARK: - 生命周期
 
@@ -29,12 +36,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // 把旧版布尔开关迁移成新的顺序数组并落盘
         Preferences.setStatusComponents(components)
 
+#if !APP_STORE
+        rankings = Preferences.rankings
+        panel.applyRankingOptions(rankings, notify: false)
+#endif
+
         setupMainMenu()
 
-        // 移动过 App 后，让登录项指向当前可执行文件
-        if LaunchAgent.isEnabled {
-            LaunchAgent.setEnabled(true)
-        }
+        // 迁移旧 LaunchAgent；失败（例如 App Sandbox）只记录日志。
+        LoginItem.migrateLegacyLaunchAgentIfNeeded()
 
         setupStatusItem()
         setupPopover()
@@ -47,16 +57,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if firstLaunch {
             UserDefaults.standard.set(true, forKey: "hasLaunchedBefore")
         }
-        if firstLaunch || CommandLine.arguments.contains("--show-panel") {
+
+        var showPanel = firstLaunch
+#if DEBUG
+        showPanel = showPanel || CommandLine.arguments.contains("--show-panel")
+#endif
+        if showPanel {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 self?.showPopover()
             }
         }
+#if DEBUG
         if CommandLine.arguments.contains("--show-settings") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 self?.openSettings()
             }
         }
+#endif
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -108,8 +125,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             keyEquivalent: ""
         )
         login.target = self
-        login.state = LaunchAgent.isEnabled ? .on : .off
-        login.toolTip = "写入 ~/Library/LaunchAgents/\(LaunchAgent.label).plist，下次登录生效"
+        login.state = LoginItem.isEnabled ? .on : .off
+        login.toolTip = LoginItem.needsApproval
+            ? "已注册，等待在系统设置 → 通用 → 登录项中允许"
+            : "使用 macOS 登录项（SMAppService），可在系统设置中管理"
         menu.addItem(login)
 
         menu.addItem(.separator())
@@ -146,17 +165,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func updateStatusItem(with snapshot: Snapshot?) {
         guard let button = statusItem.button else { return }
-        let image = StatusBarRenderer.image(
+        let signature = StatusBarRenderer.signature(
             components: components,
             snapshot: snapshot,
             cpuHistory: cpuHistory,
             memoryHistory: memoryHistory
         )
-        statusItem.length = image.size.width
-        button.image = image
-        button.title = ""
-        button.imagePosition = .imageOnly
-
+        let image = statusBarCanvas.render(
+            components: components,
+            snapshot: snapshot,
+            cpuHistory: cpuHistory,
+            memoryHistory: memoryHistory,
+            signature: signature
+        )
+        if abs(statusItem.length - image.size.width) > 0.1 {
+            statusItem.length = image.size.width
+        }
+        if button.image !== image {
+            button.image = image
+        }
     }
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
@@ -173,14 +200,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func currentSampleOptions() -> SampleOptions {
         let panelOpen = panelVisible
-        return SampleOptions(
-            cpu: components.needsCPU || panelOpen,
-            memory: components.needsMemory || panelOpen,
-            disk: panelOpen,
-            network: components.needsNetwork || panelOpen,
-            processes: panelOpen,
-            load: panelOpen
-        )
+        var options = SampleOptions()
+        options.cpu = components.needsCPU || panelOpen
+        options.memory = components.needsMemory || panelOpen
+        options.disk = panelOpen
+        options.network = components.needsNetwork || panelOpen
+        options.load = panelOpen
+#if !APP_STORE
+        options.rankings = panelOpen ? rankings : .disabled
+#endif
+        return options
     }
 
     private var shouldRunTimer: Bool {
@@ -203,7 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             self?.refreshNow()
         }
-        timer.tolerance = min(0.15, interval * 0.1)
+        timer.tolerance = min(0.25, interval * 0.2)
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -235,25 +264,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         if options.cpu {
             cpuHistory.append(snapshot.cpu)
-            if cpuHistory.count > 120 {
-                cpuHistory.removeFirst(cpuHistory.count - 120)
+            if cpuHistory.count > historyLimit {
+                cpuHistory.removeFirst(cpuHistory.count - historyLimit)
             }
         }
         if options.memory {
             memoryHistory.append(snapshot.memory.usage)
-            if memoryHistory.count > 120 {
-                memoryHistory.removeFirst(memoryHistory.count - 120)
+            if memoryHistory.count > historyLimit {
+                memoryHistory.removeFirst(memoryHistory.count - historyLimit)
             }
         }
 
         updateStatusItem(with: snapshot)
 
         if popover.isShown {
+            // 高度只在结构变化时重算；每个 tick 只更新文字和图形。
             panel.update(with: snapshot, history: cpuHistory)
-            let size = panel.preferredSize
-            if abs(size.height - popover.contentSize.height) > 0.5 {
-                popover.contentSize = size
-            }
         }
 
         settingsController?.updateData(
@@ -324,14 +350,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     // MARK: - 设置
 
     private func makeSettingsController() -> SettingsWindowController {
-        let controller = SettingsWindowController(components: components, interval: interval)
+        let controller = SettingsWindowController(
+            components: components,
+            interval: interval,
+            rankings: currentRankings
+        )
         controller.onComponentsChanged = { [weak self] components in
             self?.applyComponents(components)
         }
         controller.onIntervalChanged = { [weak self] interval in
             self?.applyInterval(interval)
         }
+#if !APP_STORE
+        controller.onRankingsChanged = { [weak self] rankings in
+            self?.applyRankings(rankings)
+        }
+#endif
         return controller
+    }
+
+    private var currentRankings: RankingOptions {
+#if APP_STORE
+        return .disabled
+#else
+        return rankings
+#endif
     }
 
     @objc private func openSettings() {
@@ -377,6 +420,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         refreshNow()
     }
 
+#if !APP_STORE
+    private func applyRankings(_ newRankings: RankingOptions) {
+        guard rankings != newRankings else { return }
+        rankings = newRankings
+        Preferences.setRankings(newRankings)
+        panel.applyRankingOptions(newRankings)
+        if panelVisible {
+            refreshNow()
+        }
+    }
+#endif
+
     // MARK: - 右键菜单
 
     private func showContextMenu() {
@@ -396,14 +451,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func toggleLaunchAtLogin() {
-        let enabled = !LaunchAgent.isEnabled
-        if !LaunchAgent.setEnabled(enabled) {
-            presentAlert(title: "无法修改登录项", message: "请检查 ~/Library/LaunchAgents 目录是否可写。")
+        let enabled = !LoginItem.isEnabled
+        guard LoginItem.setEnabled(enabled) else {
+            presentAlert(
+                title: "无法修改登录项",
+                message: "请确认 App 位于「应用程序」文件夹，并在系统设置 → 通用 → 登录项中手动管理。"
+            )
+            return
+        }
+        if enabled && LoginItem.needsApproval {
+            presentAlert(
+                title: "需要在系统设置中允许",
+                message: "SysPeek 已注册为登录项。请到系统设置 → 通用 → 登录项中允许它，下次登录即可自动启动。"
+            )
         }
     }
 
     @objc private func showAbout() {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+#if APP_STORE
+        let rankingLine = ""
+#else
+        let rankingLine = "\n            · 可展开的 CPU / 内存进程排行（可选）"
+#endif
         presentAlert(
             title: "SysPeek \(version)",
             message: """
@@ -411,7 +481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
             · CPU 占用、每核占用、负载
             · 内存构成、内存压力与交换
-            · 磁盘容量、实时网络吞吐
+            · 磁盘容量、实时网络吞吐\(rankingLine)
             · 状态栏组件可自由组合，未启用的组件不会采样
             · 纯原生 Swift + AppKit，无第三方依赖
 

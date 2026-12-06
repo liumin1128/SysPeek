@@ -13,14 +13,27 @@ final class SystemSampler {
     }
 
     private struct NetCounters {
+        var name: String
         var rx: UInt32
         var tx: UInt32
     }
 
     private var previousTicks: [CPUTicks] = []
     private var lastCPUSampleTime: TimeInterval = -.infinity
-    private var previousNet: [String: NetCounters] = [:]
+    private var previousNet: [NetCounters] = []
     private var previousNetTime: TimeInterval?
+
+    private var cachedDisk = DiskStats()
+    private var lastDiskSample: TimeInterval = -.infinity
+    private let diskSampleInterval: TimeInterval = 30
+
+#if !APP_STORE
+    private struct ProcessCandidate {
+        let pid: pid_t
+        let cpu: Double
+        let memory: UInt64
+    }
+
     private var previousProcessTimes: [pid_t: UInt64] = [:]
     private var previousProcessTime: TimeInterval?
 
@@ -29,9 +42,39 @@ final class SystemSampler {
     private var lastProcessScan: TimeInterval = -.infinity
     private var processCount = 0
 
+    private var cachedProcessNames: [pid_t: String] = [:]
+    private var lastNameCacheReset: TimeInterval = -.infinity
+    private let nameCacheLifetime: TimeInterval = 120
+
+    private var cachedTotalProcessCount = 0
+    private var lastTotalProcessCountSample: TimeInterval = -.infinity
+    private let totalProcessCountInterval: TimeInterval = 30
+
     private let processScanInterval: TimeInterval = 2.0
+#endif
+
     private let pageSize: UInt64
     private let physicalMemory: UInt64
+
+#if DEBUG
+    struct Diagnostics {
+        var sampleCount = 0
+        var processScanCount = 0
+        var lastProcessScanDuration: TimeInterval = 0
+        var totalProcessScanDuration: TimeInterval = 0
+        var processListCalls = 0
+        var rusageCalls = 0
+        var pathCalls = 0
+        var lastScanProcessListCalls = 0
+        var lastScanRusageCalls = 0
+        var lastScanPathCalls = 0
+        var lastScanListDuration: TimeInterval = 0
+        var lastScanRusageDuration: TimeInterval = 0
+        var lastScanRankDuration: TimeInterval = 0
+    }
+
+    private(set) var diagnostics = Diagnostics()
+#endif
 
     init() {
         var size: vm_size_t = 0
@@ -50,6 +93,7 @@ final class SystemSampler {
         }
     }
 
+
     // MARK: - 对外采样入口
 
     func sample(options: SampleOptions) -> Snapshot {
@@ -57,6 +101,10 @@ final class SystemSampler {
         var snapshot = Snapshot()
         snapshot.date = Date()
         snapshot.uptime = now
+
+#if DEBUG
+        diagnostics.sampleCount += 1
+#endif
 
         if options.cpu {
             if let cpu = sampleCPU(now: now) {
@@ -80,23 +128,37 @@ final class SystemSampler {
         }
 
         if options.disk {
-            snapshot.disk = sampleDisk()
+            // 磁盘容量变化极慢，面板打开时每 30 秒刷新一次即可。
+            if now - lastDiskSample >= diskSampleInterval {
+                cachedDisk = sampleDisk()
+                lastDiskSample = now
+            }
+            snapshot.disk = cachedDisk
         }
 
         if options.network {
             snapshot.network = sampleNetwork(now: now)
         } else {
-            previousNet = [:]
+            previousNet = []
             previousNetTime = nil
         }
 
-        if options.processes, now - lastProcessScan >= processScanInterval - 0.25 {
-            scanProcesses(now: now)
-            lastProcessScan = now
+#if !APP_STORE
+        if options.rankings.enabled {
+            if now - lastProcessScan >= processScanInterval - 0.25 {
+                scanProcesses(now: now, limit: options.rankings.limit)
+                lastProcessScan = now
+            }
+            snapshot.processCount = processCount
+            snapshot.topCPU = cachedTopCPU
+            snapshot.topMemory = cachedTopMemory
+        } else if !cachedTopCPU.isEmpty || !cachedTopMemory.isEmpty || processCount > 0 {
+            // 只清掉给 UI 看的结果，保留上一轮 CPU 时间；短时间内重新打开排行时
+            // 第一轮扫描就能算出 CPU，不必等第二个扫描周期。超过 15 秒的陈旧基线
+            // 会被 scanProcesses 里的 canMeasureCPU 自动丢弃。
+            clearCachedProcessResults()
         }
-        snapshot.processCount = processCount
-        snapshot.topCPU = cachedTopCPU
-        snapshot.topMemory = cachedTopMemory
+#endif
 
         return snapshot
     }
@@ -223,10 +285,10 @@ final class SystemSampler {
 
     // MARK: - 网络
 
-    private func readNetworkCounters() -> [String: NetCounters] {
+    private func readNetworkCounters() -> [NetCounters] {
         var counters: [String: NetCounters] = [:]
         var addresses: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&addresses) == 0 else { return counters }
+        guard getifaddrs(&addresses) == 0 else { return [] }
         defer { freeifaddrs(addresses) }
 
         var cursor = addresses
@@ -234,19 +296,26 @@ final class SystemSampler {
             let flags = Int32(entry.pointee.ifa_flags)
             if (flags & IFF_UP) != 0,
                (flags & IFF_LOOPBACK) == 0,
+               let address = entry.pointee.ifa_addr,
+               Int32(address.pointee.sa_family) == AF_LINK,
                let data = entry.pointee.ifa_data {
                 let name = String(cString: entry.pointee.ifa_name)
                 let interfaceData = data.assumingMemoryBound(to: if_data.self).pointee
-                counters[name] = NetCounters(rx: interfaceData.ifi_ibytes, tx: interfaceData.ifi_obytes)
+                counters[name] = NetCounters(
+                    name: name,
+                    rx: interfaceData.ifi_ibytes,
+                    tx: interfaceData.ifi_obytes
+                )
             }
             cursor = entry.pointee.ifa_next
         }
-        return counters
+        // getifaddrs 的顺序不保证稳定；按名字排序后用“位置 + 名字”双重匹配。
+        return counters.values.sorted { $0.name < $1.name }
     }
 
     private func sampleNetwork(now: TimeInterval) -> NetworkStats {
         if let last = previousNetTime, now - last > 5 {
-            previousNet = [:]
+            previousNet = []
         }
         let counters = readNetworkCounters()
         defer {
@@ -256,10 +325,23 @@ final class SystemSampler {
 
         guard let lastTime = previousNetTime, now > lastTime + 0.05 else { return NetworkStats() }
 
+        var previousByName: [String: NetCounters] = [:]
+        previousByName.reserveCapacity(previousNet.count)
+        for counter in previousNet {
+            previousByName[counter.name] = counter
+        }
+
         var received: UInt64 = 0
         var sent: UInt64 = 0
-        for (name, current) in counters {
-            guard let old = previousNet[name] else { continue }
+        for (index, current) in counters.enumerated() {
+            // 接口集合不变时位置匹配最快；接口增删或重排则回退到名字匹配。
+            let old: NetCounters?
+            if index < previousNet.count, previousNet[index].name == current.name {
+                old = previousNet[index]
+            } else {
+                old = previousByName[current.name]
+            }
+            guard let old else { continue }
             // 32 位计数器会回绕，按位相减得到正确增量
             received &+= UInt64(current.rx &- old.rx)
             sent &+= UInt64(current.tx &- old.tx)
@@ -280,63 +362,205 @@ final class SystemSampler {
 
     // MARK: - 进程
 
-    private func scanProcesses(now: TimeInterval) {
-        let capacity = proc_listallpids(nil, 0)
-        guard capacity > 0 else { return }
+#if !APP_STORE
+    private func clearCachedProcessResults() {
+        cachedTopCPU = []
+        cachedTopMemory = []
+        processCount = 0
+        lastProcessScan = -.infinity
+    }
 
-        var pids = [pid_t](repeating: 0, count: Int(capacity) + 64)
-        let listed = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+    private final class ProcessScanPart {
+        var nextTimes: [pid_t: UInt64] = [:]
+        var cpuCandidates: [ProcessCandidate] = []
+        var memoryCandidates: [ProcessCandidate] = []
+        var rusageCalls = 0
+
+        init(capacity: Int) {
+            nextTimes.reserveCapacity(capacity)
+            cpuCandidates.reserveCapacity(capacity)
+            memoryCandidates.reserveCapacity(capacity)
+        }
+    }
+
+    private func scanProcesses(now: TimeInterval, limit: Int) {
+        let startedAt = DispatchTime.now().uptimeNanoseconds
+#if DEBUG
+        let listCallsBefore = diagnostics.processListCalls
+        let rusageCallsBefore = diagnostics.rusageCalls
+        let pathCallsBefore = diagnostics.pathCalls
+#endif
+        // 进程数仍显示整机总数，但排行只扫描当前用户有权读取的 PID（约 650 个）。
+        // 这样避免对 300 个必然 rusage 失败的 root 进程做无谓 syscall。
+        if now - lastTotalProcessCountSample >= totalProcessCountInterval {
+            let total = proc_listallpids(nil, 0)
+#if DEBUG
+            diagnostics.processListCalls += 1
+#endif
+            if total > 0 {
+                cachedTotalProcessCount = Int(total)
+            }
+            lastTotalProcessCountSample = now
+        }
+
+        var pids = [pid_t](repeating: 0, count: 2048)
+        var listed: Int32 = 0
+        while true {
+            let bytes = proc_listpids(UInt32(PROC_UID_ONLY), UInt32(getuid()), &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+#if DEBUG
+            diagnostics.processListCalls += 1
+#endif
+            listed = bytes / Int32(MemoryLayout<pid_t>.size)
+            if listed < Int32(pids.count) { break }
+            pids = [pid_t](repeating: 0, count: pids.count * 2)
+        }
         guard listed > 0 else { return }
+#if DEBUG
+        let listEndedAt = DispatchTime.now().uptimeNanoseconds
+#endif
 
-        processCount = Int(listed)
+        processCount = cachedTotalProcessCount > 0 ? cachedTotalProcessCount : Int(listed)
         let elapsed = previousProcessTime.map { now - $0 } ?? 0
         // 面板长时间未打开时，旧采样点会让 CPU 百分比变成“长期平均值”，直接跳过一次。
         let canMeasureCPU = elapsed > 0.2 && elapsed < 15
-        var nextTimes: [pid_t: UInt64] = [:]
-        nextTimes.reserveCapacity(Int(listed))
+        let listedCount = Int(listed)
+        let previousSnapshot = previousProcessTimes
+        let capturedPids = pids
+        let workerCount = min(8, max(2, ProcessInfo.processInfo.activeProcessorCount))
+        let partials = (0..<workerCount).map { _ in
+            ProcessScanPart(capacity: listedCount / workerCount + 64)
+        }
 
-        var cpuStats: [ProcessStat] = []
-        var memoryStats: [ProcessStat] = []
-        cpuStats.reserveCapacity(16)
-        memoryStats.reserveCapacity(Int(listed))
+        // 对约 650 个用户 PID 调 proc_pid_rusage，在冷唤醒后会明显变慢；按核心拆成多份，
+        // 每份只写自己的 partial，最后在主线程合并。实测比全量串行快一个数量级。
+        DispatchQueue.concurrentPerform(iterations: workerCount) { worker in
+            let partial = partials[worker]
+            // 交错分片，避免个别慢进程集中到同一个 worker 造成长尾。
+            for index in stride(from: worker, to: listedCount, by: workerCount) {
+                let pid = capturedPids[index]
+                guard pid > 0 else { continue }
+                partial.rusageCalls += 1
+                guard let usage = self.rusage(of: pid) else { continue }
 
-        for index in 0..<Int(listed) {
-            let pid = pids[index]
-            guard pid > 0, let usage = Self.rusage(of: pid) else { continue }
+                let totalTime = usage.ri_user_time &+ usage.ri_system_time
+                partial.nextTimes[pid] = totalTime
+                let footprint = usage.ri_phys_footprint
 
-            let totalTime = usage.ri_user_time &+ usage.ri_system_time
-            nextTimes[pid] = totalTime
+                if canMeasureCPU, let previous = previousSnapshot[pid] {
+                    let delta = totalTime &- previous
+                    let cpu = Double(delta) / (elapsed * 1_000_000_000) * 100
+                    partial.cpuCandidates.append(
+                        ProcessCandidate(pid: pid, cpu: cpu, memory: footprint)
+                    )
+                }
 
-            let name = Self.name(of: pid)
-            guard !name.isEmpty else { continue }
-
-            if canMeasureCPU, let previous = previousProcessTimes[pid] {
-                let delta = totalTime &- previous
-                let cpu = Double(delta) / (elapsed * 1_000_000_000) * 100
-                if cpu >= 0.05 {
-                    cpuStats.append(ProcessStat(pid: pid, name: name, cpu: cpu, memory: usage.ri_phys_footprint))
+                if footprint > 0 {
+                    partial.memoryCandidates.append(
+                        ProcessCandidate(pid: pid, cpu: 0, memory: footprint)
+                    )
                 }
             }
+        }
 
-            if usage.ri_phys_footprint > 0 {
-                memoryStats.append(ProcessStat(pid: pid, name: name, cpu: 0, memory: usage.ri_phys_footprint))
-            }
+        var nextTimes: [pid_t: UInt64] = [:]
+        nextTimes.reserveCapacity(listedCount)
+        var cpuCandidates: [ProcessCandidate] = []
+        var memoryCandidates: [ProcessCandidate] = []
+        cpuCandidates.reserveCapacity(workerCount * limit)
+        memoryCandidates.reserveCapacity(workerCount * limit)
+        var rusageCalls = 0
+        for partial in partials {
+            nextTimes.merge(partial.nextTimes) { current, _ in current }
+            // 每个 worker 只保留自己分片的 Top-N，主线程只需合并最多 8×N 条，
+            // 既减少拷贝，也保证全局 Top-N 不会漏。
+            cpuCandidates.append(contentsOf: partial.cpuCandidates
+                .sorted { $0.cpu > $1.cpu }
+                .prefix(limit))
+            memoryCandidates.append(contentsOf: partial.memoryCandidates
+                .sorted { $0.memory > $1.memory }
+                .prefix(limit))
+            rusageCalls += partial.rusageCalls
         }
 
         previousProcessTimes = nextTimes
         previousProcessTime = now
+#if DEBUG
+        diagnostics.rusageCalls += rusageCalls
+        let rusageEndedAt = DispatchTime.now().uptimeNanoseconds
+#endif
 
-        cachedTopCPU = cpuStats
+        let rankedCPU = Array(cpuCandidates
             .sorted { $0.cpu > $1.cpu }
-            .prefix(5)
-            .map { $0 }
-        cachedTopMemory = memoryStats
+            .prefix(limit))
+        let rankedMemory = Array(memoryCandidates
             .sorted { $0.memory > $1.memory }
-            .prefix(5)
-            .map { $0 }
+            .prefix(limit))
+
+        var selectedForNames = Set(rankedCPU.map(\.pid))
+        selectedForNames.formUnion(rankedMemory.map(\.pid))
+        if now - lastNameCacheReset >= nameCacheLifetime {
+            cachedProcessNames.removeAll(keepingCapacity: true)
+            lastNameCacheReset = now
+        }
+        var names: [pid_t: String] = [:]
+        names.reserveCapacity(selectedForNames.count)
+        var unresolvedNames: [pid_t] = []
+        for pid in selectedForNames {
+            if let cached = cachedProcessNames[pid], !cached.isEmpty {
+                names[pid] = cached
+            } else {
+                unresolvedNames.append(pid)
+            }
+        }
+#if DEBUG
+        diagnostics.pathCalls += unresolvedNames.count
+#endif
+        for pid in unresolvedNames {
+            let value = name(of: pid)
+            names[pid] = value
+            if !value.isEmpty {
+                cachedProcessNames[pid] = value
+            }
+        }
+
+        cachedTopCPU = rankedCPU.map {
+            ProcessStat(
+                pid: $0.pid,
+                name: resolvedName(names[$0.pid], pid: $0.pid),
+                cpu: $0.cpu,
+                memory: $0.memory
+            )
+        }
+        cachedTopMemory = rankedMemory.map {
+            ProcessStat(
+                pid: $0.pid,
+                name: resolvedName(names[$0.pid], pid: $0.pid),
+                cpu: $0.cpu,
+                memory: $0.memory
+            )
+        }
+
+#if DEBUG
+        let duration = Double(DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000
+        diagnostics.processScanCount += 1
+        diagnostics.lastProcessScanDuration = duration
+        diagnostics.totalProcessScanDuration += duration
+        diagnostics.lastScanProcessListCalls = diagnostics.processListCalls - listCallsBefore
+        diagnostics.lastScanRusageCalls = diagnostics.rusageCalls - rusageCallsBefore
+        diagnostics.lastScanPathCalls = diagnostics.pathCalls - pathCallsBefore
+        diagnostics.lastScanListDuration = Double(listEndedAt - startedAt) / 1_000_000
+        diagnostics.lastScanRusageDuration = Double(rusageEndedAt - listEndedAt) / 1_000_000
+        diagnostics.lastScanRankDuration = Double(DispatchTime.now().uptimeNanoseconds - rusageEndedAt) / 1_000_000
+#endif
     }
 
-    private static func rusage(of pid: pid_t) -> rusage_info_v2? {
+    private func resolvedName(_ name: String?, pid: pid_t) -> String {
+        if let name, !name.isEmpty { return name }
+        return "PID \(pid)"
+    }
+
+    @inline(__always)
+    private func rusage(of pid: pid_t) -> rusage_info_v2? {
         var info = rusage_info_v2()
         let result = withUnsafeMutablePointer(to: &info) { pointer in
             pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { rebound in
@@ -346,7 +570,7 @@ final class SystemSampler {
         return result == 0 ? info : nil
     }
 
-    private static func name(of pid: pid_t) -> String {
+    private func name(of pid: pid_t) -> String {
         // proc_name 只能拿到约 32 字节，优先用可执行文件路径的最后一段
         var pathBuffer = [CChar](repeating: 0, count: 4_096)
         let pathLength = proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count))
@@ -361,4 +585,5 @@ final class SystemSampler {
         let length = proc_name(pid, &buffer, UInt32(buffer.count))
         return length > 0 ? String(cString: buffer) : ""
     }
+#endif
 }

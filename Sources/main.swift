@@ -1,6 +1,8 @@
 import AppKit
 
+#if DEBUG
 // MARK: - 命令行自检 / 离屏预览（不依赖屏幕录制权限）
+// 仅 DEBUG 构建包含这些入口；App Store 版会在编译期整体剔除。
 
 private struct PreviewData {
     let snapshot: Snapshot
@@ -13,9 +15,20 @@ private enum PreviewError: Error {
     case png
 }
 
+private func allSampleOptions() -> SampleOptions {
+    var options = SampleOptions()
+    options.cpu = true
+    options.memory = true
+    options.disk = true
+    options.network = true
+    options.load = true
+    options.rankings = .standard
+    return options
+}
+
 private func collectPreviewData() -> PreviewData {
     let sampler = SystemSampler()
-    let all = SampleOptions(cpu: true, memory: true, disk: true, network: true, processes: true, load: true)
+    let all = allSampleOptions()
     _ = sampler.sample(options: all)
     Thread.sleep(forTimeInterval: 1.1)
     _ = sampler.sample(options: all)
@@ -108,17 +121,47 @@ private func render(view: NSView, size: NSSize, to path: String, appearance: NSA
 private func renderPanel(
     _ data: PreviewData,
     expanded: Bool,
+    emptyNetwork: Bool,
     to path: String,
     appearance: NSAppearance.Name?
 ) throws {
     let panel = PanelViewController()
-    panel.update(with: data.snapshot, history: data.cpuHistory)
-    if expanded {
-        panel.setTopListsExpanded(cpu: true, memory: true)
+#if !APP_STORE
+    panel.applyRankingOptions(.standard, notify: false)
+#endif
+    if emptyNetwork {
+        var sample = data.snapshot
+        sample.network = NetworkStats()
+        panel.update(with: sample, history: data.cpuHistory)
+    } else {
+        seedNetworkHistory(panel, snapshot: data.snapshot)
+        panel.update(with: data.snapshot, history: data.cpuHistory)
     }
+#if !APP_STORE
+    if expanded {
+        panel.setRankingsExpanded(cpu: true, memory: true)
+        AppIconCache.shared.flushForPreview()
+    }
+#endif
     let size = panel.preferredSize
     try render(view: panel.view, size: size, to: path, appearance: appearance)
     print("面板预览已写入  \(path)  (\(Int(size.width))×\(Int(size.height)) @2x)")
+}
+
+/// 离屏截图里给网络柱图补一点历史，避免只有一根柱。
+private func seedNetworkHistory(_ panel: PanelViewController, snapshot: Snapshot) {
+    let baseDown = max(snapshot.network.down, 12_000)
+    let baseUp = max(snapshot.network.up, 3_000)
+    for offset in stride(from: NetworkBarsView.barCount - 1, through: 1, by: -1) {
+        var sample = snapshot
+        sample.date = snapshot.date.addingTimeInterval(Double(-offset))
+        let wave = 0.55 + 0.45 * sin(Double(offset) * 0.8)
+        sample.network = NetworkStats(
+            down: baseDown * wave,
+            up: baseUp * (0.45 + 0.55 * cos(Double(offset) * 0.65))
+        )
+        panel.update(with: sample, history: [])
+    }
 }
 
 private func renderSettings(
@@ -127,7 +170,11 @@ private func renderSettings(
     appearance: NSAppearance.Name?,
     components: StatusComponents
 ) throws {
-    let controller = SettingsViewController(components: components, interval: 1)
+    let controller = SettingsViewController(
+        components: components,
+        interval: 1,
+        rankings: .standard
+    )
     controller.updateData(
         snapshot: data.snapshot,
         cpuHistory: data.cpuHistory,
@@ -206,10 +253,172 @@ private func renderStatusStrip(
     print("状态栏预览已写入  \(path)  (\(Int(width))×\(Int(height)) @2x)")
 }
 
+// MARK: - 性能基准
+
+#if !APP_STORE
+private func benchmarkSnapshot() -> Snapshot {
+    var snapshot = Snapshot()
+    snapshot.cpu = 0.42
+    snapshot.cpuUser = 0.3
+    snapshot.cpuSystem = 0.12
+    snapshot.perCore = (0..<15).map { Double($0 % 7) / 10 }
+    snapshot.coreCount = snapshot.perCore.count
+    snapshot.load = [2.1, 1.9, 1.7]
+    snapshot.memory = MemoryStats(total: 48 * 1_073_741_824)
+    snapshot.memory.app = 20 * 1_073_741_824
+    snapshot.memory.wired = 3 * 1_073_741_824
+    snapshot.memory.compressed = 1 * 1_073_741_824
+    snapshot.memory.cached = 10 * 1_073_741_824
+    snapshot.disk = DiskStats(total: 494_000_000_000, free: 383_000_000_000)
+    snapshot.network = NetworkStats(down: 120_000, up: 24_000)
+    snapshot.uptime = 82_000
+    snapshot.processCount = 900
+    snapshot.topCPU = (0..<10).map {
+        ProcessStat(pid: pid_t(10_000 + $0), name: "Process \($0)", cpu: 8 - Double($0) * 0.5, memory: 100_000_000)
+    }
+    snapshot.topMemory = (0..<10).map {
+        ProcessStat(pid: pid_t(20_000 + $0), name: "Memory \($0)", cpu: 0.5, memory: UInt64(900_000_000 - $0 * 50_000_000))
+    }
+    return snapshot
+}
+
+private func runBenchmark() {
+    _ = NSApplication.shared
+    AppearancePolicy.forceLegacySurface = true
+    print("== SysPeek 性能基准 ==")
+
+    // 1. 排行关闭：libproc 调用必须为 0。
+    let offSampler = SystemSampler()
+    var offOptions = allSampleOptions()
+    offOptions.rankings = .disabled
+    for _ in 0..<20 {
+        _ = offSampler.sample(options: offOptions)
+    }
+    let offDiagnostics = offSampler.diagnostics
+    print("排行关 · 20 轮: proc_listallpids=\(offDiagnostics.processListCalls) proc_pid_rusage=\(offDiagnostics.rusageCalls) proc_pidpath=\(offDiagnostics.pathCalls)")
+
+    // 2. 排行开启：进程扫描耗时与每轮取名次数。
+    let scanSampler = SystemSampler()
+    var onOptions = allSampleOptions()
+    onOptions.rankings = .standard
+    _ = scanSampler.sample(options: onOptions)
+    var scanDurations: [Double] = []
+    for _ in 0..<3 {
+        Thread.sleep(forTimeInterval: 2.1)
+        _ = scanSampler.sample(options: onOptions)
+        scanDurations.append(scanSampler.diagnostics.lastProcessScanDuration)
+    }
+    let diagnostics = scanSampler.diagnostics
+    let average = scanDurations.reduce(0, +) / Double(scanDurations.count)
+    print("  三轮: " + scanDurations.map { String(format: "%.3f", $0) }.joined(separator: " / ") + " ms")
+    print(String(
+        format: "排行开 · 扫描 %.3f ms/轮（3 轮均值），上次 %.3f ms；proc_pid_rusage %d 次，proc_pidpath %d 次",
+        average,
+        diagnostics.lastProcessScanDuration,
+        diagnostics.lastScanRusageCalls,
+        diagnostics.lastScanPathCalls
+    ))
+    print(String(
+        format: "  拆分: 列 PID %.3f ms，并行 rusage %.3f ms，排序+取名 %.3f ms",
+        diagnostics.lastScanListDuration,
+        diagnostics.lastScanRusageDuration,
+        diagnostics.lastScanRankDuration
+    ))
+
+    // 3. 状态栏画布：同帧复用位图。
+    let snapshot = benchmarkSnapshot()
+    let canvas = StatusBarRenderer.Canvas()
+    let signature = StatusBarRenderer.signature(
+        components: .standard,
+        snapshot: snapshot,
+        cpuHistory: [0.2, 0.3, 0.42],
+        memoryHistory: [0.5, 0.51, 0.52]
+    )
+    for _ in 0..<50 {
+        _ = canvas.render(
+            components: .standard,
+            snapshot: snapshot,
+            cpuHistory: [0.2, 0.3, 0.42],
+            memoryHistory: [0.5, 0.51, 0.52],
+            signature: signature
+        )
+    }
+    print("状态栏 · 50 帧: 首次分配 \(canvas.bitmapAllocationCount) 次，之后新增 \(max(0, canvas.bitmapAllocationCount - 1)) 次，实际绘制 \(canvas.drawCount) 次，缓存命中 \(canvas.cachedFrameCount) 次")
+
+    // 内容持续变化时仍应复用同一块位图（只新增 context 与绘制）。
+    let changingCanvas = StatusBarRenderer.Canvas()
+    let changingComponents = StatusComponents(order: [.cpuCores, .network, .cpuSparkline])
+    for index in 0..<50 {
+        let history = Array(repeating: 0.2, count: 30) + [Double(index) / 100]
+        let sig = StatusBarRenderer.signature(
+            components: changingComponents,
+            snapshot: snapshot,
+            cpuHistory: history,
+            memoryHistory: [0.5]
+        )
+        _ = changingCanvas.render(
+            components: changingComponents,
+            snapshot: snapshot,
+            cpuHistory: history,
+            memoryHistory: [0.5],
+            signature: sig
+        )
+    }
+    print("状态栏 · 50 帧内容变化: 首次分配 \(changingCanvas.bitmapAllocationCount) 次，之后新增 \(max(0, changingCanvas.bitmapAllocationCount - 1)) 次，实际绘制 \(changingCanvas.drawCount) 次")
+
+    // 4. 面板 tick 不重算高度；结构事件各只重算一次。
+    let panel = PanelViewController()
+    panel.onPreferredSizeChange = { _ in }
+    panel.applyRankingOptions(.disabled, notify: false)
+    _ = panel.view
+    panel.update(with: snapshot, history: [0.2, 0.3, 0.42])
+    let tickBaseline = panel.preferredSizeComputationCount
+    for _ in 0..<50 {
+        panel.update(with: snapshot, history: [0.2, 0.3, 0.42])
+    }
+    let tickDelta = panel.preferredSizeComputationCount - tickBaseline
+    print("面板 · 排行关 50 tick: preferredSize 调用 \(tickDelta) 次")
+
+    var heightCallbacks = 0
+    panel.onPreferredSizeChange = { _ in heightCallbacks += 1 }
+    func measure(_ name: String, _ action: () -> Void) {
+        let before = panel.preferredSizeComputationCount
+        let callbacksBefore = heightCallbacks
+        action()
+        let delta = panel.preferredSizeComputationCount - before
+        print("面板 · \(name): 高度重算 \(delta) 次，回调 \(heightCallbacks - callbacksBefore) 次")
+    }
+    measure("开关打开") { panel.applyRankingOptions(.standard) }
+    measure("数量 5 → 8") { panel.applyRankingOptions(RankingOptions(enabled: true, limit: 8)) }
+    measure("数量 8 → 5") { panel.applyRankingOptions(.standard) }
+    panel.update(with: snapshot, history: [])
+    measure("CPU 展开") { panel.setRankingsExpanded(cpu: true, memory: false) }
+    measure("CPU 收起") { panel.setRankingsExpanded(cpu: false, memory: false) }
+    measure("开关关闭") { panel.applyRankingOptions(.disabled) }
+
+    // 5. 首次展开的主线程耗时（不含后台图标解析）。
+    let expandPanel = PanelViewController()
+    expandPanel.applyRankingOptions(.standard, notify: false)
+    _ = expandPanel.view
+    expandPanel.update(with: snapshot, history: [])
+    let started = DispatchTime.now().uptimeNanoseconds
+    expandPanel.setRankingsExpanded(cpu: true, memory: true)
+    let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
+    print(String(format: "面板 · 首次展开主线程 %.2f ms（%.2f ms 内完成算通过）", elapsedMs, 10.0))
+}
+#endif
+
 // MARK: - 入口
 
 let arguments = CommandLine.arguments
 let previewFlags = ["--self-test", "--render-preview", "--render-settings", "--render-status"]
+
+#if !APP_STORE
+if arguments.contains("--benchmark") {
+    runBenchmark()
+    exit(0)
+}
+#endif
 
 if previewFlags.contains(where: { arguments.contains($0) }) {
     _ = NSApplication.shared
@@ -227,6 +436,7 @@ if previewFlags.contains(where: { arguments.contains($0) }) {
             try renderPanel(
                 data,
                 expanded: arguments.contains("--expanded"),
+                emptyNetwork: arguments.contains("--empty-network"),
                 to: arguments[index + 1],
                 appearance: appearance
             )
@@ -252,6 +462,7 @@ if previewFlags.contains(where: { arguments.contains($0) }) {
     }
     exit(0)
 }
+#endif
 
 Preferences.register()
 

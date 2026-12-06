@@ -49,6 +49,25 @@ struct StatusComponents: Equatable {
 
 // MARK: - 采样范围
 
+/// 主面板进程排行配置。开关决定是否扫描，limit 决定池化行数与采样 Top-N。
+struct RankingOptions: Equatable {
+    static let allowedLimits = [3, 5, 8, 10]
+    static let defaultLimit = 5
+
+    var enabled: Bool
+    var limit: Int
+
+    init(enabled: Bool, limit: Int = RankingOptions.defaultLimit) {
+        self.enabled = enabled
+        self.limit = RankingOptions.allowedLimits.contains(limit)
+            ? limit
+            : RankingOptions.defaultLimit
+    }
+
+    static let disabled = RankingOptions(enabled: false)
+    static let standard = RankingOptions(enabled: true)
+}
+
 /// 每一轮实际需要访问哪些系统 API。
 /// 面板关闭时按状态栏组件裁剪；面板打开时全量采样供详细面板使用。
 struct SampleOptions {
@@ -56,11 +75,11 @@ struct SampleOptions {
     var memory = false
     var disk = false
     var network = false
-    var processes = false
+    var rankings = RankingOptions.disabled
     var load = false
 
     var isEmpty: Bool {
-        !cpu && !memory && !disk && !network && !processes && !load
+        !cpu && !memory && !disk && !network && !load && !rankings.enabled
     }
 }
 

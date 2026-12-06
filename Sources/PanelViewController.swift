@@ -5,6 +5,7 @@ final class PanelViewController: NSViewController {
 
     var onOpenSettings: (() -> Void)?
     var onQuit: (() -> Void)?
+    var onPreferredSizeChange: ((NSSize) -> Void)?
 
     private let width: CGFloat = 344
 
@@ -16,7 +17,6 @@ final class PanelViewController: NSViewController {
     private let coreBars = CoreBarsView()
     private let loadLabel = makeLabel("负载 —", size: 10, color: .secondaryLabelColor, mono: true)
     private let splitLabel = makeLabel("用户 — · 系统 —", size: 10, color: .tertiaryLabelColor, mono: true)
-    private let topCPULabel = makeLabel("最忙 —", size: 10, color: .secondaryLabelColor)
 
     private let memValueLabel = makeLabel("—", size: 22, weight: .semibold, color: .labelColor, mono: true)
     private let memDetailLabel = makeLabel("— / —", size: 10, color: .tertiaryLabelColor, mono: true)
@@ -26,40 +26,57 @@ final class PanelViewController: NSViewController {
     private let compressedLegend = makeLabel("—", size: 10, weight: .medium, color: .labelColor, mono: true)
     private let cachedLegend = makeLabel("—", size: 10, weight: .medium, color: .labelColor, mono: true)
     private let swapLabel = makeLabel("交换 —", size: 10, color: .tertiaryLabelColor, mono: true)
-    private let topMemoryLabel = makeLabel("最大 —", size: 10, color: .secondaryLabelColor)
-
-    private var cpuTopChevron: NSImageView!
-    private var memTopChevron: NSImageView!
-    private var cpuTopList: NSStackView!
-    private var memTopList: NSStackView!
-    private var cpuTopRows: [TopProcessRow] = []
-    private var memTopRows: [TopProcessRow] = []
-    private var cpuTopExpanded = false
-    private var memTopExpanded = false
-    var onPreferredSizeChange: ((NSSize) -> Void)?
 
     private let diskValueLabel = makeLabel("—", size: 10.5, color: .secondaryLabelColor, mono: true)
     private let diskMeter = MeterView()
-    private let downLabel = makeLabel("↓ —", size: 10.5, color: Palette.down, mono: true)
-    private let upLabel = makeLabel("↑ —", size: 10.5, color: Palette.up, mono: true)
+
+    private let upLabel = makeLabel("↑ —", size: 10.5, color: Palette.networkUp, mono: true)
+    private let downLabel = makeLabel("↓ —", size: 10.5, color: Palette.networkDown, mono: true)
+    private let networkBars = NetworkBarsView()
 
     private let refreshLabel = makeLabel("每 1 秒刷新", size: 10, color: .tertiaryLabelColor, mono: true)
     private var rootStack: NSStackView!
 
+    private var networkDownHistory: [Double] = []
+    private var networkUpHistory: [Double] = []
+    private var lastNetworkSampleDate = Date.distantPast
+
+#if !APP_STORE
+    private let cpuRanking = RankingListView(metric: .cpu)
+    private let memRanking = RankingListView(metric: .memory)
+    private var rankingOptions = RankingOptions.standard
+#endif
+
+#if DEBUG
+    private(set) var preferredSizeComputationCount = 0
+#endif
+
     // MARK: - 生命周期
 
     override func loadView() {
-        let root = PanelBackgroundView(frame: NSRect(x: 0, y: 0, width: width, height: 470))
+        let root = PanelBackgroundView(frame: NSRect(x: 0, y: 0, width: width, height: 500))
         root.translatesAutoresizingMaskIntoConstraints = false
         root.widthAnchor.constraint(equalToConstant: width).isActive = true
 
-        let header = makeHeader()
-        let cpuCard = makeCard(makeCPUContent())
-        let memoryCard = makeCard(makeMemoryContent())
-        let diskCard = makeCard(makeDiskNetworkContent())
-        let footer = makeFooter()
+        let sections: [NSView] = [
+            makeHeader(),
+            makeCard(makeCPUContent()),
+            makeCard(makeMemoryContent()),
+            makeCard(makeDiskContent()),
+            makeCard(makeNetworkContent()),
+            makeFooter(),
+        ]
 
-        rootStack = vStack([header, cpuCard, memoryCard, diskCard, footer], spacing: 10, alignment: .leading)
+#if !APP_STORE
+        cpuRanking.onStructureChange = { [weak self] in
+            self?.structureDidChange()
+        }
+        memRanking.onStructureChange = { [weak self] in
+            self?.structureDidChange()
+        }
+#endif
+
+        rootStack = vStack(sections, spacing: 10, alignment: .leading)
         root.addSubview(rootStack)
         NSLayoutConstraint.activate([
             rootStack.topAnchor.constraint(equalTo: root.topAnchor, constant: 14),
@@ -74,8 +91,12 @@ final class PanelViewController: NSViewController {
         view = root
     }
 
-    /// 面板最终尺寸（用于 popover 与离屏预览）
+    /// 面板最终尺寸（用于 popover 与离屏预览）。
+    /// 只在结构变化时调用，不再每个 tick 计算。
     var preferredSize: NSSize {
+#if DEBUG
+        preferredSizeComputationCount += 1
+#endif
         view.layoutSubtreeIfNeeded()
         let height = max(300, rootStack.fittingSize.height + 28)
         return NSSize(width: width, height: ceil(height))
@@ -106,22 +127,14 @@ final class PanelViewController: NSViewController {
 
         let loadRow = hStack([loadLabel, flexibleSpacer(), splitLabel], spacing: 6)
 
-        let flame = makeSymbol("flame.fill", size: 9, color: .systemOrange)
-        cpuTopChevron = makeSymbol("chevron.right", size: 8, color: .tertiaryLabelColor, weight: .semibold)
-        let topRow = hStack([flame, topCPULabel, flexibleSpacer(), cpuTopChevron], spacing: 4)
-        let topClickable = makeClickableRow(
-            topRow,
-            action: #selector(toggleCPUTop),
-            toolTip: "点击查看 CPU 前 5"
-        )
-
-        let list = makeTopProcessList(isMemory: false)
-        cpuTopList = list.stack
-        cpuTopRows = list.rows
-
-        let content = vStack([titleRow, cpuSpark, coreBars, loadRow, topClickable, cpuTopList], spacing: 7)
-        topClickable.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
-        cpuTopList.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        var views: [NSView] = [titleRow, cpuSpark, coreBars, loadRow]
+#if !APP_STORE
+        views.append(cpuRanking)
+#endif
+        let content = vStack(views, spacing: 7)
+#if !APP_STORE
+        cpuRanking.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+#endif
         return content
     }
 
@@ -146,77 +159,15 @@ final class PanelViewController: NSViewController {
 
         let swapRow = hStack([swapLabel, flexibleSpacer()], spacing: 6)
 
-        memTopChevron = makeSymbol("chevron.right", size: 8, color: .tertiaryLabelColor, weight: .semibold)
-        let memTopIcon = makeSymbol("chart.bar.fill", size: 9, color: Palette.wired)
-        let topRow = hStack([memTopIcon, topMemoryLabel, flexibleSpacer(), memTopChevron], spacing: 4)
-        let topClickable = makeClickableRow(
-            topRow,
-            action: #selector(toggleMemoryTop),
-            toolTip: "点击查看内存前 5"
-        )
-
-        let list = makeTopProcessList(isMemory: true)
-        memTopList = list.stack
-        memTopRows = list.rows
-
-        let content = vStack([titleRow, memBar, grid, swapRow, topClickable, memTopList], spacing: 8)
-        topClickable.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
-        memTopList.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        var views: [NSView] = [titleRow, memBar, grid, swapRow]
+#if !APP_STORE
+        views.append(memRanking)
+#endif
+        let content = vStack(views, spacing: 8)
+#if !APP_STORE
+        memRanking.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+#endif
         return content
-    }
-
-    private func makeClickableRow(_ content: NSView, action: Selector, toolTip: String) -> NSView {
-        let container = NSView()
-        container.translatesAutoresizingMaskIntoConstraints = false
-        content.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(content)
-
-        let button = NSButton()
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.isBordered = false
-        button.isTransparent = true
-        button.title = ""
-        button.focusRingType = .none
-        button.target = self
-        button.action = action
-        button.toolTip = toolTip
-        container.addSubview(button)
-
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            content.topAnchor.constraint(equalTo: container.topAnchor),
-            content.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            button.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            button.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            button.topAnchor.constraint(equalTo: container.topAnchor),
-            button.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
-        return container
-    }
-
-    private func makeTopProcessList(isMemory: Bool) -> (stack: NSStackView, rows: [TopProcessRow]) {
-        var rows: [TopProcessRow] = []
-        var views: [NSView] = []
-
-        for _ in 0..<5 {
-            let rank = makeLabel("", size: 9.5, color: .tertiaryLabelColor, mono: true)
-            rank.widthAnchor.constraint(equalToConstant: 14).isActive = true
-
-            let name = makeLabel("—", size: 10, color: .secondaryLabelColor)
-            let value = makeLabel("—", size: 10, color: .secondaryLabelColor, mono: true)
-            value.alignment = .right
-            value.widthAnchor.constraint(equalToConstant: isMemory ? 50 : 44).isActive = true
-
-            let row = hStack([rank, name, flexibleSpacer(), value], spacing: 6)
-            row.isHidden = true
-            rows.append(TopProcessRow(root: row, rank: rank, name: name, value: value))
-            views.append(row)
-        }
-
-        let stack = vStack(views, spacing: 3)
-        stack.isHidden = true
-        return (stack, rows)
     }
 
     private func legendItem(color: NSColor, title: String, value: NSTextField) -> NSView {
@@ -225,26 +176,34 @@ final class PanelViewController: NSViewController {
         return hStack([dot, label, value], spacing: 4)
     }
 
-    private func makeDiskNetworkContent() -> NSView {
-        let diskTitle = makeLabel("磁盘", size: 11, weight: .medium, color: .labelColor)
-        let diskRow = hStack([
+    private func makeDiskContent() -> NSView {
+        let title = makeLabel("磁盘", size: 11, weight: .medium, color: .labelColor)
+        let titleRow = hStack([
             makeSymbol("internaldrive.fill", size: 10, color: Palette.disk),
-            diskTitle,
+            title,
             flexibleSpacer(),
             diskValueLabel,
         ], spacing: 6)
         diskMeter.heightAnchor.constraint(equalToConstant: 8).isActive = true
+        return vStack([titleRow, diskMeter], spacing: 8)
+    }
 
-        let netTitle = makeLabel("网络", size: 11, weight: .medium, color: .labelColor)
-        let netRow = hStack([
+    private func makeNetworkContent() -> NSView {
+        let title = makeLabel("网络", size: 11, weight: .medium, color: .labelColor)
+        let upDot = DotView(size: 5, color: Palette.networkUp)
+        let downDot = DotView(size: 5, color: Palette.networkDown)
+        let titleRow = hStack([
             makeSymbol("network", size: 10, color: .secondaryLabelColor),
-            netTitle,
+            title,
             flexibleSpacer(),
-            downLabel,
+            upDot,
             upLabel,
-        ], spacing: 8)
+            downDot,
+            downLabel,
+        ], spacing: 5)
 
-        return vStack([diskRow, diskMeter, netRow], spacing: 8)
+        networkBars.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        return vStack([titleRow, networkBars], spacing: 8)
     }
 
     private func makeFooter() -> NSView {
@@ -258,7 +217,11 @@ final class PanelViewController: NSViewController {
         )?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium))
         settingsButton.imagePosition = .imageLeading
         settingsButton.imageHugsTitle = true
+#if APP_STORE
         settingsButton.toolTip = "状态栏组件与刷新设置"
+#else
+        settingsButton.toolTip = "状态栏组件、进程排行与刷新设置"
+#endif
 
         let quitButton = NSButton()
         quitButton.translatesAutoresizingMaskIntoConstraints = false
@@ -291,137 +254,137 @@ final class PanelViewController: NSViewController {
         return card
     }
 
+    // MARK: - 排行配置
+
+#if !APP_STORE
+    /// 设置页 / 启动时同步。只在结构真的变化时重算一次高度。
+    func applyRankingOptions(_ options: RankingOptions, notify: Bool = true) {
+        let previous = rankingOptions
+        rankingOptions = options
+        var changed = false
+        changed = cpuRanking.configure(
+            enabled: options.enabled,
+            limit: options.limit,
+            expanded: options.enabled ? nil : false,
+            notify: false
+        ) || changed
+        changed = memRanking.configure(
+            enabled: options.enabled,
+            limit: options.limit,
+            expanded: options.enabled ? nil : false,
+            notify: false
+        ) || changed
+
+        if !options.enabled {
+            cpuRanking.update(processes: [])
+            memRanking.update(processes: [])
+        }
+
+        if changed && previous != options && notify {
+            structureDidChange()
+        }
+    }
+
+    /// 离屏预览 / 调试用：同时设置两张卡片的展开状态。
+    func setRankingsExpanded(cpu: Bool, memory: Bool) {
+        _ = view
+        rankingOptions.enabled = true
+        cpuRanking.configure(enabled: true, limit: rankingOptions.limit, expanded: cpu, notify: false)
+        memRanking.configure(enabled: true, limit: rankingOptions.limit, expanded: memory, notify: false)
+        structureDidChange()
+    }
+
+    private func structureDidChange() {
+        guard isViewLoaded else { return }
+        onPreferredSizeChange?(preferredSize)
+    }
+#endif
+
     // MARK: - 数据刷新
 
     func update(with snapshot: Snapshot, history: [Double]) {
         _ = view
-        subtitleLabel.stringValue = "已运行 \(Fmt.uptime(snapshot.uptime)) · \(snapshot.processCount) 个进程"
+#if !APP_STORE
+        let processText = rankingOptions.enabled && snapshot.processCount > 0
+            ? " · \(snapshot.processCount) 个进程"
+            : ""
+        setText(subtitleLabel, "已运行 \(Fmt.uptime(snapshot.uptime))\(processText)")
+#else
+        setText(subtitleLabel, "已运行 \(Fmt.uptime(snapshot.uptime))")
+#endif
 
         let cpu = snapshot.cpu
-        cpuValueLabel.stringValue = Fmt.percent(cpu)
-        cpuValueLabel.textColor = cpu >= 0.9 ? .systemRed : (cpu >= 0.75 ? .systemOrange : .labelColor)
-        cpuCoreLabel.stringValue = "\(snapshot.coreCount) 核"
-        cpuSpark.values = history
-        coreBars.values = snapshot.perCore
-        loadLabel.stringValue = "负载 \(Fmt.load(snapshot.load))"
-        splitLabel.stringValue = "用户 \(Fmt.percent(snapshot.cpuUser)) · 系统 \(Fmt.percent(snapshot.cpuSystem))"
+        setText(cpuValueLabel, Fmt.percent(cpu))
+        setTextColor(cpuValueLabel, cpu >= 0.9 ? .systemRed : (cpu >= 0.75 ? .systemOrange : .labelColor))
+        setText(cpuCoreLabel, "\(snapshot.coreCount) 核")
+        if cpuSpark.values != history {
+            cpuSpark.values = history
+        }
+        if coreBars.values != snapshot.perCore {
+            coreBars.values = snapshot.perCore
+        }
+        setText(loadLabel, "负载 \(Fmt.load(snapshot.load))")
+        setText(splitLabel, "用户 \(Fmt.percent(snapshot.cpuUser)) · 系统 \(Fmt.percent(snapshot.cpuSystem))")
 
-        if let top = snapshot.topCPU.first {
-            let value = top.cpu >= 10
-                ? String(format: "%.0f%%", top.cpu)
-                : String(format: "%.1f%%", top.cpu)
-            topCPULabel.stringValue = "最忙 \(displayName(top.name)) · \(value)"
-        } else {
-            topCPULabel.stringValue = "最忙 —"
+#if !APP_STORE
+        if rankingOptions.enabled {
+            cpuRanking.update(processes: snapshot.topCPU)
+            memRanking.update(processes: snapshot.topMemory)
         }
-        updateTopRows(cpuTopRows, processes: snapshot.topCPU) { process in
-            process.cpu >= 10
-                ? String(format: "%.0f%%", process.cpu)
-                : String(format: "%.1f%%", process.cpu)
-        }
+#endif
 
         let memory = snapshot.memory
-        memValueLabel.stringValue = Fmt.percent(memory.usage)
-        memValueLabel.textColor = memory.usage >= 0.9 ? .systemRed : (memory.usage >= 0.8 ? .systemOrange : .labelColor)
-        memDetailLabel.stringValue = "\(Fmt.bytes(memory.used)) / \(Fmt.bytes(memory.total))"
+        setText(memValueLabel, Fmt.percent(memory.usage))
+        setTextColor(memValueLabel, memory.usage >= 0.9 ? .systemRed : (memory.usage >= 0.8 ? .systemOrange : .labelColor))
+        setText(memDetailLabel, "\(Fmt.bytes(memory.used)) / \(Fmt.bytes(memory.total))")
 
         let free = max(0, Double(memory.total) - Double(memory.used) - Double(memory.cached))
-        memBar.segments = [
-            .init(value: Double(memory.app), color: Palette.memory),
-            .init(value: Double(memory.wired), color: Palette.wired),
-            .init(value: Double(memory.compressed), color: Palette.compressed),
-            .init(value: Double(memory.cached), color: Palette.cached.withAlphaComponent(0.5)),
-            .init(value: free, color: .clear),
+        let segments = [
+            StackedBarView.Segment(value: Double(memory.app), color: Palette.memory),
+            StackedBarView.Segment(value: Double(memory.wired), color: Palette.wired),
+            StackedBarView.Segment(value: Double(memory.compressed), color: Palette.compressed),
+            StackedBarView.Segment(value: Double(memory.cached), color: Palette.cached.withAlphaComponent(0.5)),
+            StackedBarView.Segment(value: free, color: .clear),
         ]
+        memBar.segments = segments
 
-        appLegend.stringValue = Fmt.bytes(memory.app)
-        wiredLegend.stringValue = Fmt.bytes(memory.wired)
-        compressedLegend.stringValue = Fmt.bytes(memory.compressed)
-        cachedLegend.stringValue = Fmt.bytes(memory.cached)
-        swapLabel.stringValue = "交换 \(Fmt.bytes(memory.swapUsed)) · 压力 \(Fmt.percent(memory.pressure))"
-        if let top = snapshot.topMemory.first {
-            topMemoryLabel.stringValue = "最大 \(displayName(top.name)) · \(Fmt.bytes(top.memory))"
-        } else {
-            topMemoryLabel.stringValue = "最大 —"
-        }
-        updateTopRows(memTopRows, processes: snapshot.topMemory) { process in
-            Fmt.bytes(process.memory)
-        }
+        setText(appLegend, Fmt.bytes(memory.app))
+        setText(wiredLegend, Fmt.bytes(memory.wired))
+        setText(compressedLegend, Fmt.bytes(memory.compressed))
+        setText(cachedLegend, Fmt.bytes(memory.cached))
+        setText(swapLabel, "交换 \(Fmt.bytes(memory.swapUsed)) · 压力 \(Fmt.percent(memory.pressure))")
 
-        diskValueLabel.stringValue = "剩余 \(Fmt.diskBytes(snapshot.disk.free)) · \(Fmt.percent(snapshot.disk.usage)) 已用"
+        setText(diskValueLabel, "剩余 \(Fmt.diskBytes(snapshot.disk.free)) · \(Fmt.percent(snapshot.disk.usage)) 已用")
         diskMeter.value = snapshot.disk.usage
-        downLabel.stringValue = "↓ \(Fmt.rate(snapshot.network.down))"
-        upLabel.stringValue = "↑ \(Fmt.rate(snapshot.network.up))"
+        setText(upLabel, "↑ \(Fmt.rate(snapshot.network.up))")
+        setText(downLabel, "↓ \(Fmt.rate(snapshot.network.down))")
+        appendNetworkHistory(snapshot)
     }
 
-    private func updateTopRows(
-        _ rows: [TopProcessRow],
-        processes: [ProcessStat],
-        value: (ProcessStat) -> String
-    ) {
-        for (index, row) in rows.enumerated() {
-            guard index < processes.count else {
-                row.root.isHidden = true
-                continue
-            }
-            let process = processes[index]
-            row.root.isHidden = false
-            row.rank.stringValue = "\(index + 1)"
-            row.name.stringValue = displayName(process.name)
-            row.name.toolTip = process.name
-            row.value.stringValue = value(process)
+    private func appendNetworkHistory(_ snapshot: Snapshot) {
+        guard snapshot.date != lastNetworkSampleDate else { return }
+        lastNetworkSampleDate = snapshot.date
+        networkDownHistory.append(snapshot.network.down)
+        networkUpHistory.append(snapshot.network.up)
+        let limit = NetworkBarsView.barCount
+        if networkDownHistory.count > limit {
+            networkDownHistory.removeFirst(networkDownHistory.count - limit)
         }
-    }
-
-    private func updateChevron(_ imageView: NSImageView, expanded: Bool) {
-        let name = expanded ? "chevron.down" : "chevron.right"
-        imageView.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 8, weight: .semibold))
-    }
-
-    @objc private func toggleCPUTop() {
-        cpuTopExpanded.toggle()
-        applyTopExpansion()
-    }
-
-    @objc private func toggleMemoryTop() {
-        memTopExpanded.toggle()
-        applyTopExpansion()
-    }
-
-    func setTopListsExpanded(cpu: Bool, memory: Bool) {
-        _ = view
-        cpuTopExpanded = cpu
-        memTopExpanded = memory
-        applyTopExpansion(notify: false)
-    }
-
-    private func applyTopExpansion(notify: Bool = true) {
-        cpuTopList.isHidden = !cpuTopExpanded
-        memTopList.isHidden = !memTopExpanded
-        updateChevron(cpuTopChevron, expanded: cpuTopExpanded)
-        updateChevron(memTopChevron, expanded: memTopExpanded)
-        guard notify else { return }
-        view.layoutSubtreeIfNeeded()
-        onPreferredSizeChange?(preferredSize)
-    }
-
-    private func displayName(_ name: String) -> String {
-        var value = name
-        if let helperRange = value.range(of: " Helper") {
-            let prefix = String(value[..<helperRange.lowerBound])
-            if !prefix.isEmpty { value = prefix }
+        if networkUpHistory.count > limit {
+            networkUpHistory.removeFirst(networkUpHistory.count - limit)
         }
-        if value.count > 24 {
-            value = String(value.prefix(23)) + "…"
+        if networkBars.downValues != networkDownHistory {
+            networkBars.downValues = networkDownHistory
         }
-        return value
+        if networkBars.upValues != networkUpHistory {
+            networkBars.upValues = networkUpHistory
+        }
     }
 
     // MARK: - 控件同步
 
     func setRefreshLabel(_ seconds: Double) {
-        refreshLabel.stringValue = "每 \(Int(seconds)) 秒刷新"
+        setText(refreshLabel, "每 \(Int(seconds)) 秒刷新")
     }
 
     // MARK: - 交互
@@ -433,12 +396,4 @@ final class PanelViewController: NSViewController {
     @objc private func quitTapped() {
         onQuit?()
     }
-}
-
-
-private struct TopProcessRow {
-    let root: NSView
-    let rank: NSTextField
-    let name: NSTextField
-    let value: NSTextField
 }

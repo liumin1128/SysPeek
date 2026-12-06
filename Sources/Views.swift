@@ -9,8 +9,9 @@ enum Palette {
     static let compressed = NSColor.systemOrange
     static let cached = NSColor.systemGray
     static let disk = NSColor.systemIndigo
-    static let down = NSColor.systemGreen
-    static let up = NSColor.systemOrange
+    // 参考设计：上行红色、下行青色，面板里的对向柱和读数共用同一套色。
+    static let networkUp = NSColor(srgbRed: 1.00, green: 0.36, blue: 0.37, alpha: 1)
+    static let networkDown = NSColor(srgbRed: 0.25, green: 0.80, blue: 0.88, alpha: 1)
 
     static let track = NSColor(name: nil) { appearance in
         appearance.isDark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.08)
@@ -56,6 +57,38 @@ func makeLabel(
     field.usesSingleLineMode = true
     field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     return field
+}
+
+/// 每秒刷新时避免重复给 `NSTextField.stringValue` 赋值：相同的字符串不会触发布局和重绘。
+@inline(__always)
+func setText(_ field: NSTextField, _ value: String) {
+    if field.stringValue != value {
+        field.stringValue = value
+    }
+}
+
+@inline(__always)
+func setTextColor(_ field: NSTextField, _ color: NSColor) {
+    if field.textColor != color {
+        field.textColor = color
+    }
+}
+
+/// 进程名在面板里统一缩略：保留 Helper 的职责后缀，避免主进程和多个 helper 重名。
+/// 例如 "Google Chrome Helper (Renderer)" → "Google Chrome (Renderer)"。
+func displayProcessName(_ name: String) -> String {
+    var value = name
+    if let helperRange = value.range(of: " Helper") {
+        let prefix = String(value[..<helperRange.lowerBound])
+        let suffix = String(value[helperRange.upperBound...])
+        if !prefix.isEmpty {
+            value = suffix.hasPrefix(" (") ? prefix + suffix : prefix + " Helper"
+        }
+    }
+    if value.count > 28 {
+        value = String(value.prefix(27)) + "…"
+    }
+    return value
 }
 
 func makeSymbol(_ name: String, size: CGFloat = 11, color: NSColor = .secondaryLabelColor, weight: NSFont.Weight = .medium) -> NSImageView {
@@ -216,7 +249,9 @@ final class BadgeView: NSView {
 
 final class SparklineView: NSView {
     var values: [Double] = [] {
-        didSet { needsDisplay = true }
+        didSet {
+            if values != oldValue { needsDisplay = true }
+        }
     }
     var color: NSColor = Palette.cpu {
         didSet { needsDisplay = true }
@@ -304,7 +339,9 @@ final class SparklineView: NSView {
 
 final class CoreBarsView: NSView {
     var values: [Double] = [] {
-        didSet { needsDisplay = true }
+        didSet {
+            if values != oldValue { needsDisplay = true }
+        }
     }
 
     override var intrinsicContentSize: NSSize {
@@ -332,16 +369,107 @@ final class CoreBarsView: NSView {
     }
 }
 
+// MARK: - 网络上下行柱图
+
+/// 以水平中轴为中心的上下对向柱图：
+/// 上行柱向上、下行柱向下，固定在 60 个槽位；数据不足时用空槽补齐，
+/// 所以刚打开面板时也能看到完整的空图，而不会因为数据少而改变柱数。
+final class NetworkBarsView: NSView {
+    static let barCount = 60
+
+    var downValues: [Double] = [] {
+        didSet {
+            if downValues != oldValue { needsDisplay = true }
+        }
+    }
+    var upValues: [Double] = [] {
+        didSet {
+            if upValues != oldValue { needsDisplay = true }
+        }
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: 44)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let count = Self.barCount
+        let gap: CGFloat = 1.5
+        let barWidth = max(1, (bounds.width - gap * CGFloat(count - 1)) / CGFloat(count))
+        let centerY = bounds.midY
+        let halfHeight = max(2, (bounds.height - 2) / 2 - 1)
+        let up = aligned(upValues, count: count)
+        let down = aligned(downValues, count: count)
+        // 上下行各自按窗口峰值缩放：网络通常上下行不对称，共用比例会让较小
+        // 的方向只剩一条点线。读数在标题行给出，图形只表达两个方向的活动形态。
+        let upScale = max(1, up.max() ?? 0)
+        let downScale = max(1, down.max() ?? 0)
+
+        // 中轴
+        let axis = NSBezierPath()
+        axis.move(to: NSPoint(x: bounds.minX, y: centerY))
+        axis.line(to: NSPoint(x: bounds.maxX, y: centerY))
+        axis.lineWidth = 1
+        Palette.track.withAlphaComponent(0.8).setStroke()
+        axis.stroke()
+
+        // 固定槽位的空刻度：数据为空时也能看出 60 个柱位。
+        for index in 0..<count {
+            let x = bounds.minX + CGFloat(index) * (barWidth + gap)
+            let tick = NSRect(x: x, y: centerY - 1, width: barWidth, height: 2)
+            Palette.track.withAlphaComponent(0.75).setFill()
+            NSBezierPath(rect: tick).fill()
+        }
+
+        let radius = min(1.2, barWidth / 2)
+        for index in 0..<count {
+            let x = bounds.minX + CGFloat(index) * (barWidth + gap)
+
+            let upHeight = barHeight(for: up[index], scale: upScale, maxHeight: halfHeight)
+            if upHeight > 0 {
+                let rect = NSRect(x: x, y: centerY + 0.5, width: barWidth, height: upHeight)
+                Palette.networkUp.withAlphaComponent(0.92).setFill()
+                NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            }
+
+            let downHeight = barHeight(for: down[index], scale: downScale, maxHeight: halfHeight)
+            if downHeight > 0 {
+                let rect = NSRect(x: x, y: centerY - 0.5 - downHeight, width: barWidth, height: downHeight)
+                Palette.networkDown.withAlphaComponent(0.92).setFill()
+                NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            }
+        }
+    }
+
+    private func aligned(_ values: [Double], count: Int) -> [Double] {
+        let slice = Array(values.suffix(count))
+        guard slice.count < count else { return slice }
+        return Array(repeating: 0, count: count - slice.count) + slice
+    }
+
+    private func barHeight(for value: Double, scale: Double, maxHeight: CGFloat) -> CGFloat {
+        guard value > 0 else { return 0 }
+        let normalized = Fmt.clampPercent(value / scale)
+        return max(1.2, maxHeight * CGFloat(normalized))
+    }
+}
+
 // MARK: - 堆叠条 / 单条
 
 final class StackedBarView: NSView {
-    struct Segment {
+    struct Segment: Equatable {
         var value: Double
         var color: NSColor
+
+        static func == (lhs: Segment, rhs: Segment) -> Bool {
+            lhs.value == rhs.value && lhs.color.isEqual(rhs.color)
+        }
     }
 
     var segments: [Segment] = [] {
-        didSet { needsDisplay = true }
+        didSet {
+            if segments != oldValue { needsDisplay = true }
+        }
     }
 
     override var intrinsicContentSize: NSSize {
@@ -374,7 +502,9 @@ final class StackedBarView: NSView {
 
 final class MeterView: NSView {
     var value: Double = 0 {
-        didSet { needsDisplay = true }
+        didSet {
+            if value != oldValue { needsDisplay = true }
+        }
     }
     var color: NSColor = Palette.disk {
         didSet { needsDisplay = true }

@@ -19,4 +19,4 @@ cp -R "build/SysPeek.app" "$DEST"
 open "$DEST"
 
 echo "已安装并启动: $DEST"
-echo "如之前开启过登录自启，App 再次启动时会自动修正 LaunchAgent 路径。"
+echo "登录自启使用 macOS SMAppService；旧 LaunchAgent 会在首次启动时自动清理。"

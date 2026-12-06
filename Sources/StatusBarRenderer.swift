@@ -41,6 +41,48 @@ enum StatusBarRenderer {
         return ceil(total)
     }
 
+    /// 状态栏一帧内容的轻量指纹。数值没有变化时直接复用上一张图，避免无谓重绘。
+    static func signature(
+        components: StatusComponents,
+        snapshot: Snapshot?,
+        cpuHistory: [Double],
+        memoryHistory: [Double]
+    ) -> Int {
+        var hasher = Hasher()
+        let order = components.order
+        hasher.combine(order.map(\.rawValue))
+        hasher.combine(snapshot != nil)
+        if let snapshot {
+            if order.contains(.cpuText) {
+                hasher.combine(snapshot.cpu.bitPattern)
+            }
+            if order.contains(.cpuCores) {
+                hasher.combine(snapshot.perCore.count)
+                for value in snapshot.perCore {
+                    hasher.combine(value.bitPattern)
+                }
+            }
+            if order.contains(.memoryText) {
+                hasher.combine(snapshot.memory.usage.bitPattern)
+            }
+            if order.contains(.network) {
+                hasher.combine(snapshot.network.down.bitPattern)
+                hasher.combine(snapshot.network.up.bitPattern)
+            }
+        }
+        if order.contains(.cpuSparkline) {
+            for value in cpuHistory.suffix(30) {
+                hasher.combine(value.bitPattern)
+            }
+        }
+        if order.contains(.memorySparkline) {
+            for value in memoryHistory.suffix(30) {
+                hasher.combine(value.bitPattern)
+            }
+        }
+        return hasher.finalize()
+    }
+
     static func image(
         components: StatusComponents,
         snapshot: Snapshot?,
@@ -49,47 +91,126 @@ enum StatusBarRenderer {
         ink: NSColor = .black,
         template: Bool = true
     ) -> NSImage {
-        let width = width(for: components)
-        let size = NSSize(width: width, height: Layout.height)
-        let scale: CGFloat = 2
-
-        guard let bitmap = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: Int(size.width * scale),
-            pixelsHigh: Int(size.height * scale),
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ), let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
-            let image = NSImage(size: size)
-            image.isTemplate = template
-            return image
-        }
-
-        bitmap.size = size
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        context.cgContext.scaleBy(x: scale, y: scale)
-
-        draw(
+        let canvas = Canvas()
+        return canvas.render(
             components: components,
             snapshot: snapshot,
             cpuHistory: cpuHistory,
             memoryHistory: memoryHistory,
             ink: ink,
-            in: NSRect(origin: .zero, size: size)
+            template: template,
+            signature: signature(
+                components: components,
+                snapshot: snapshot,
+                cpuHistory: cpuHistory,
+                memoryHistory: memoryHistory
+            )
         )
+    }
 
-        NSGraphicsContext.restoreGraphicsState()
+    /// 复用 NSBitmapImageRep 的状态栏画布，仅供常驻状态项与设置页预览使用。
+    final class Canvas {
+        private var bitmap: NSBitmapImageRep?
+        private var cachedImage: NSImage?
+        private var cachedSize: NSSize = .zero
+        private var cachedSignature: Int?
+        private let scale: CGFloat = 2
 
-        let image = NSImage(size: size)
-        image.addRepresentation(bitmap)
-        image.isTemplate = template
-        return image
+#if DEBUG
+        private(set) var bitmapAllocationCount = 0
+        private(set) var drawCount = 0
+        private(set) var cachedFrameCount = 0
+#endif
+
+        func render(
+            components: StatusComponents,
+            snapshot: Snapshot?,
+            cpuHistory: [Double],
+            memoryHistory: [Double],
+            ink: NSColor = .black,
+            template: Bool = true,
+            signature: Int
+        ) -> NSImage {
+            let width = StatusBarRenderer.width(for: components)
+            let size = NSSize(width: width, height: StatusBarRenderer.Layout.height)
+
+            if cachedSignature == signature,
+               cachedSize == size,
+               let cachedImage {
+#if DEBUG
+                cachedFrameCount += 1
+#endif
+                return cachedImage
+            }
+
+            if bitmap == nil || cachedSize != size {
+                bitmap = NSBitmapImageRep(
+                    bitmapDataPlanes: nil,
+                    pixelsWide: Int(size.width * scale),
+                    pixelsHigh: Int(size.height * scale),
+                    bitsPerSample: 8,
+                    samplesPerPixel: 4,
+                    hasAlpha: true,
+                    isPlanar: false,
+                    colorSpaceName: .deviceRGB,
+                    bytesPerRow: 0,
+                    bitsPerPixel: 0
+                )
+                cachedImage = nil
+                cachedSignature = nil
+#if DEBUG
+                bitmapAllocationCount += 1
+#endif
+            }
+
+            guard let bitmap else {
+                let image = NSImage(size: size)
+                image.isTemplate = template
+                return image
+            }
+
+            // 复用 NSBitmapImageRep，但每帧新建 NSGraphicsContext：
+            // 创建 context 时把 bitmap.size 临时设为像素尺寸，CTM 才是 1:1 像素；
+            // 再 scaleBy(2) 并按点坐标绘制，画完把 size 改回点尺寸交给 NSImage。
+            // 不能复用 context，也不能在 context 创建后再改 size，否则坐标系会
+            // 叠成 4x，状态栏只显示左半边（v1.5 初版的实际 bug）。
+            bitmap.size = NSSize(width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
+            guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
+                let image = NSImage(size: size)
+                image.isTemplate = template
+                return image
+            }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            context.cgContext.clear(
+                CGRect(x: 0, y: 0, width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
+            )
+            context.cgContext.scaleBy(x: scale, y: scale)
+
+            StatusBarRenderer.draw(
+                components: components,
+                snapshot: snapshot,
+                cpuHistory: cpuHistory,
+                memoryHistory: memoryHistory,
+                ink: ink,
+                in: NSRect(origin: .zero, size: size)
+            )
+            context.flushGraphics()
+            NSGraphicsContext.restoreGraphicsState()
+
+            bitmap.size = size
+            let image = NSImage(size: size)
+            image.addRepresentation(bitmap)
+            image.isTemplate = template
+
+            cachedImage = image
+            cachedSize = size
+            cachedSignature = signature
+#if DEBUG
+            drawCount += 1
+#endif
+            return image
+        }
     }
 
     // MARK: - 绘制

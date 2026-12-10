@@ -6,7 +6,7 @@
 
 `macOS 13+` · `Apple Silicon` · `Swift 5` · `740 KB` · `MIT`
 
-[下载最新版](https://github.com/liumin1128/SysPeek/releases/latest) · [技术说明](TECHNICAL.md) · [变更记录](CHANGELOG.md)
+[下载最新版](https://github.com/liumin1128/SysPeek/releases/latest) · [技术说明](TECHNICAL.md) · [变更记录](CHANGELOG.md) · [上架手册](docs/appstore-release.md)
 
 ## 状态栏
 
